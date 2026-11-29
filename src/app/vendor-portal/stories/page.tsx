@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { compressImageToFile } from '@/lib/utils/imageUtils';
+import { uploadVideoDirectToCloudinary } from '@/lib/utils/directVideoUpload';
 import { getVendorCache, setVendorCache } from '@/lib/cache/vendorPortalCache';
 
 interface DraftSlide {
@@ -175,29 +176,45 @@ export default function VendorStoriesPage() {
           durationSec = dur > 0 ? Math.min(MAX_VIDEO_SECONDS, Math.ceil(dur)) : MAX_VIDEO_SECONDS;
         }
 
-        const uploadFile = isVideo ? file : await compressImageToFile(file, 1280, 0.85);
-        const formData = new FormData();
-        formData.append('file', uploadFile);
-        formData.append('folder', 'irisi_stories');
         if (isVideo) {
-          formData.append('maxDuration', String(MAX_VIDEO_SECONDS));
-        }
-
-        const res = await fetch('/api/upload', { method: 'POST', body: formData });
-        const data = await res.json();
-        if (res.ok && data.url) {
+          const uploaded = await uploadVideoDirectToCloudinary(file, {
+            folder: 'irisi_stories',
+            trimSeconds: MAX_VIDEO_SECONDS,
+            onProgress: (pct) =>
+              setUploadProgressText(`Uploading video ${i + 1} of ${chosenFiles.length} (${pct}%)...`),
+          });
           newSlides.push({
             id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            mediaUrl: data.url,
-            mediaPublicId: data.publicId,
-            mediaType: isVideo ? 'video' : 'image',
-            durationSec: durationSec || data.duration,
+            mediaUrl: uploaded.url,
+            mediaPublicId: uploaded.publicId,
+            mediaType: 'video',
+            durationSec: durationSec || uploaded.duration,
             caption: '',
             textOverlays: [],
             taggedProductId: '',
           });
         } else {
-          setErrorMsg(data.error || `Failed to upload ${file.name}.`);
+          const uploadFile = await compressImageToFile(file, 1280, 0.85);
+          const formData = new FormData();
+          formData.append('file', uploadFile);
+          formData.append('folder', 'irisi_stories');
+
+          const res = await fetch('/api/upload', { method: 'POST', body: formData });
+          const data = await res.json();
+          if (res.ok && data.url) {
+            newSlides.push({
+              id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              mediaUrl: data.url,
+              mediaPublicId: data.publicId,
+              mediaType: 'image',
+              durationSec: undefined,
+              caption: '',
+              textOverlays: [],
+              taggedProductId: '',
+            });
+          } else {
+            setErrorMsg(data.error || `Failed to upload ${file.name}.`);
+          }
         }
       }
 

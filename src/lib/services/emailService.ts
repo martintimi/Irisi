@@ -706,3 +706,79 @@ export async function sendAbandonedCartEmail(payload: AbandonedCartPayload) {
 
   return sendLuxuryEmail(customerEmail, `Still eyeing your picks? Your bag is waiting on ÌRÍSÍ`, html);
 }
+
+export interface CustomVendorAnnouncementPayload {
+  vendorEmail: string;
+  brandName?: string;
+  subject: string;
+  headline: string;
+  badgeText?: string;
+  bodyText: string;
+  buttonLabel?: string;
+  buttonUrl?: string;
+}
+
+export async function sendCustomVendorAnnouncementEmail(payload: CustomVendorAnnouncementPayload) {
+  const {
+    vendorEmail,
+    brandName,
+    subject,
+    headline,
+    badgeText,
+    bodyText,
+    buttonLabel,
+    buttonUrl,
+  } = payload;
+
+  if (!vendorEmail || !vendorEmail.includes('@')) {
+    return { success: false, error: 'Invalid vendor email' };
+  }
+
+  const displayBrand = (brandName || 'Partner Brand').trim();
+  const safeBodyHtml = bodyText
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .split(/\n{2,}/)
+    .map(
+      (para) =>
+        `<p class="irisi-text" style="color:#3F3F46; font-size:14.5px; line-height:1.72; margin:0 0 14px;">${para
+          .trim()
+          .replace(/\n/g, '<br>')}</p>`
+    )
+    .join('');
+
+  const bodyHtml = `
+    <p class="irisi-ink" style="color:#111114; font-size:14.5px; font-weight:600; margin:0 0 14px;">
+      Hello ${displayBrand},
+    </p>
+    ${safeBodyHtml}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="irisi-panel" style="width:100%; background-color:#F7F6F3; border:1px solid #E7E5DF; border-radius:12px; margin:18px 0 6px;">
+      <tr>
+        <td style="padding:14px 16px;">
+          <div style="color:#9E7724; font-size:10.5px; font-weight:700; letter-spacing:1.4px; text-transform:uppercase; margin-bottom:4px;">
+            ÌRÍSÍ Partner Studio
+          </div>
+          <div class="irisi-muted" style="color:#52525B; font-size:12px; line-height:1.55;">
+            Manage your catalog, upload motion videos, track orders, and view settlements anytime inside your Seller Portal.
+          </div>
+        </td>
+      </tr>
+    </table>
+  `;
+
+  const html = buildIrisiEmailShell({
+    title: subject,
+    eyebrow: 'MERCHANT PARTNER DISPATCH',
+    preheader: headline,
+    badge: badgeText || 'ÌRÍSÍ Partner Announcement',
+    badgeTone: 'gold',
+    headline,
+    bodyHtml,
+    ctaLabel: buttonLabel || 'Open Seller Portal',
+    ctaUrl: buttonUrl || `${getBaseUrl()}/vendor-portal`,
+    ctaStyle: 'obsidian',
+  });
+
+  return sendLuxuryEmail(vendorEmail, subject, html);
+}

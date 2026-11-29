@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { parseProductMetaFromTags, computeSoldOutVisibility } from '@/lib/utils/productMetadata';
+import { normalizeVideoUrl } from '@/lib/utils/videoUtils';
 import { fetchLivePlatformBillingConfig } from '@/lib/config/platformBillingServer';
 import { isVendorPlusActive } from '@/lib/config/platformBilling';
 
@@ -145,8 +146,13 @@ export async function GET(
           ? { '40': { enabled: true, quantity: 10 }, '41': { enabled: true, quantity: 10 }, '42': { enabled: true, quantity: 10 } }
           : { S: { enabled: true, quantity: 10 }, M: { enabled: true, quantity: 25 }, L: { enabled: true, quantity: 30 }, XL: { enabled: true, quantity: 15 }, XXL: { enabled: true, quantity: 5 } });
 
-      const productMeta = parseProductMetaFromTags(Array.isArray(p.tags) ? p.tags : []);
-      const cleanTags = (Array.isArray(p.tags) ? p.tags : []).filter(
+      const rawProdTags: string[] = Array.isArray(p.tags) ? p.tags : [];
+      const videoTag = rawProdTags.find((t: string) => typeof t === 'string' && t.startsWith('video:'));
+      const rawVideoUrl = videoTag ? videoTag.replace(/^video:/, '') : ((p as any).video_url || undefined);
+      const videoUrl = normalizeVideoUrl(rawVideoUrl);
+
+      const productMeta = parseProductMetaFromTags(rawProdTags);
+      const cleanTags = rawProdTags.filter(
         (t: string) =>
           typeof t === 'string' &&
           !t.startsWith('video:') &&
@@ -169,6 +175,7 @@ export async function GET(
         fulfillmentType: productMeta.fulfillmentType,
         productionLeadTime: productMeta.productionLeadTime,
         imageUrl: p.image_url || '/images/no-product.svg',
+        videoUrl,
         tags: cleanTags,
         colors: isAccessory ? [] : normalizedColors,
         sizes: resolvedSizes,

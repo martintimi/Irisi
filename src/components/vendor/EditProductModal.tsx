@@ -13,6 +13,7 @@ import { isBoutiqueVendor } from '@/types';
 import { parseAndNormalizeColors, STANDARD_FASHION_COLORS, resolveColorNameToHex } from '@/lib/utils/colorUtils';
 import { detectGarmentColor, FASHION_COLOR_PALETTE } from '@/lib/utils/colorDetector';
 import { trimVideoInBrowser } from '@/lib/utils/clientVideoTrimmer';
+import { uploadVideoDirectToCloudinary } from '@/lib/utils/directVideoUpload';
 
 export const APPAREL_CATEGORIES = [
   { id: 'hoodies', label: 'Hoodies & Sweatshirts' },
@@ -764,32 +765,25 @@ try {
     setShowCustomColor(false);
   };
 
-  // Video Upload & Auto-Trim (Matches Create Product Flow)
+  // Video Upload & Auto-Trim (Direct-to-Cloudinary — bypasses 4.5MB serverless limit!)
   const processAndUploadVideo = async (fileToUpload: File, fallbackTrim = false) => {
     setIsVideoUploading(true);
     setVideoError('');
     setPendingTrimFile(null);
+    setTrimProgress(0);
     try {
-      const formData = new FormData();
-      formData.append('file', fileToUpload);
-      if (fallbackTrim) {
-        formData.append('trim', 'true');
-      }
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData,
+      const uploaded = await uploadVideoDirectToCloudinary(fileToUpload, {
+        folder: 'veyra_drops',
+        trimSeconds: fallbackTrim ? 10 : undefined,
+        onProgress: (pct) => setTrimProgress(pct),
       });
-      const data = await res.json();
-      if (res.ok && data.url) {
-        setVideoUrl(data.url);
-        setSuccessMessage('Product showcase video uploaded! Click "Save Changes" to publish.');
-      } else {
-        throw new Error(data.error || 'Video upload failed.');
-      }
+      setVideoUrl(uploaded.url);
+      setSuccessMessage('Product showcase video uploaded! Click "Save Changes" to publish.');
     } catch (err: any) {
       setVideoError(err?.message || 'Failed to upload video. Please try again.');
     } finally {
       setIsVideoUploading(false);
+      setTrimProgress(0);
     }
   };
 
@@ -2206,11 +2200,19 @@ try {
           <button
             type="submit"
             form="edit-product-form"
-            disabled={saving || loading}
+            disabled={saving || loading || isVideoUploading || isTrimmingVideo}
             className="px-6 py-2.5 rounded-full bg-[var(--text-primary)] text-[var(--bg-primary)] hover:opacity-90 font-mono-luxury uppercase text-[11px] font-bold transition-all shadow-lg flex items-center gap-2 cursor-pointer disabled:opacity-50"
           >
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-            <span>{saving ? 'Saving Changes...' : 'Save Changes'}</span>
+            {saving || isVideoUploading || isTrimmingVideo ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+            <span>
+              {isTrimmingVideo
+                ? `Trimming Video ${trimProgress}%...`
+                : isVideoUploading
+                ? `Uploading Video ${trimProgress > 0 ? `${trimProgress}%` : ''}...`
+                : saving
+                ? 'Saving Changes...'
+                : 'Save Changes'}
+            </span>
           </button>
         </div>
 
