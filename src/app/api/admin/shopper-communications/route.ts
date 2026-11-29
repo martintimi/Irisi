@@ -72,7 +72,9 @@ export async function POST(request: Request) {
     const {
       type = 'single', // 'single' | 'broadcast'
       recipientEmail,
+      customerEmail,
       recipientName,
+      customerName,
       subject,
       headline,
       badgeText,
@@ -81,20 +83,23 @@ export async function POST(request: Request) {
       buttonUrl,
     } = body;
 
+    const resolvedRecipientEmail = (recipientEmail || customerEmail || '').trim();
+    const resolvedRecipientName = (recipientName || customerName || 'Valued Client').trim();
+
     if (!subject || !headline || !bodyText) {
       return NextResponse.json({ error: 'Subject, headline, and message body are required' }, { status: 400 });
     }
 
     // MODE 1: Single Shopper Email
     if (type === 'single') {
-      if (!recipientEmail || !recipientEmail.includes('@')) {
+      if (!resolvedRecipientEmail || !resolvedRecipientEmail.includes('@')) {
         return NextResponse.json({ error: 'Valid recipient email is required for direct messaging' }, { status: 400 });
       }
 
-      console.log(`[SHOPPER COMMUNICATIONS] ✉️ Sending direct custom email to ${recipientEmail}`);
+      console.log(`[SHOPPER COMMUNICATIONS] ✉️ Sending direct custom email to ${resolvedRecipientEmail}`);
       const res = await sendCustomShopperEmail({
-        recipientEmail: recipientEmail.trim(),
-        recipientName: recipientName || 'Valued Client',
+        recipientEmail: resolvedRecipientEmail,
+        recipientName: resolvedRecipientName,
         subject: subject.trim(),
         headline: headline.trim(),
         badgeText: badgeText || '👑 VIP COURTESY DISPATCH',
@@ -109,7 +114,7 @@ export async function POST(request: Request) {
 
       return NextResponse.json({
         success: true,
-        message: `Custom email successfully delivered to ${recipientEmail}!`,
+        message: `Custom email successfully delivered to ${resolvedRecipientEmail}!`,
       });
     }
 

@@ -33,38 +33,29 @@ export function normalizeVideoBuffer(
 
 export function normalizeVideoUrl(url: string | undefined): string | undefined {
   if (!url || typeof url !== 'string') return undefined;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith('data:')) return undefined;
 
-  // Cloudinary: Ensure video is delivered as universal web-compatible H.264 MP4 with auto compression
-  // This guarantees seamless decoding across iOS Safari (even in Low Power Mode), Chrome Android, and all phones
-  if (url.includes('res.cloudinary.com') && url.includes('/video/upload/')) {
-    if (!url.includes('/video/upload/vc_') && !url.includes('/video/upload/f_')) {
-      return url.replace('/video/upload/', '/video/upload/vc_h264,q_auto,f_mp4/');
+  // Cloudinary: Ensure video is delivered as universal web-compatible MP4 with clean single transformation segment
+  // Prevents double-stacking conflicting transformations and ensures .mov/.webm files resolve as .mp4 across iOS & Android
+  if (trimmed.includes('res.cloudinary.com') && trimmed.includes('/video/upload/')) {
+    let clean = trimmed.replace(/\.(mov|qt|webm|m4v|3gp|mkv)(\?.*)?$/i, '.mp4$2');
+
+    // Already has explicit format/codec normalization -> return clean .mp4 URL as-is
+    if (/\/video\/upload\/[^/]*(f_mp4|vc_)/.test(clean)) {
+      return clean;
     }
+
+    // If URL already starts with a transformation segment like so_0,eo_10/..., merge f_mp4,vc_auto,q_auto into that SAME segment
+    const existingTxMatch = clean.match(/\/video\/upload\/([^/]+)\/(v\d+\/.+)$/);
+    if (existingTxMatch && !existingTxMatch[1].startsWith('v')) {
+      const existingTx = existingTxMatch[1];
+      const rest = existingTxMatch[2];
+      return clean.replace(`/video/upload/${existingTx}/${rest}`, `/video/upload/${existingTx},f_mp4,vc_auto,q_auto:good/${rest}`);
+    }
+
+    return clean.replace('/video/upload/', '/video/upload/f_mp4,vc_auto,q_auto:good/');
   }
 
-  // Handle QuickTime / MOV data URLs
-  if (url.startsWith('data:video/quicktime') || url.startsWith('data:video/mov')) {
-    const commaIndex = url.indexOf(',');
-    if (commaIndex === -1) {
-      return url.replace(/^data:video\/(quicktime|mov)/, 'data:video/mp4');
-    }
-
-    const base64Str = url.slice(commaIndex + 1);
-    try {
-      const buf = Buffer.from(base64Str, 'base64');
-      if (buf.length >= 20 && buf.subarray(4, 8).toString('ascii') === 'ftyp') {
-        if (buf.subarray(8, 12).toString('ascii') === 'qt  ') {
-          buf.write('mp42', 8, 4, 'ascii');
-          if (buf.subarray(16, 20).toString('ascii') === 'qt  ') {
-            buf.write('mp42', 16, 4, 'ascii');
-          }
-        }
-      }
-      return `data:video/mp4;base64,${buf.toString('base64')}`;
-    } catch {
-      return url.replace(/^data:video\/(quicktime|mov)/, 'data:video/mp4');
-    }
-  }
-
-  return url;
+  return trimmed;
 }

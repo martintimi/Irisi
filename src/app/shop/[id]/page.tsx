@@ -143,7 +143,15 @@ export default function ProductDetailPage() {
       });
     }
 
-    // 2. Extra gallery images
+    // 2. Product video placed immediately as Slide 2 so shoppers discover motion right away
+    if (product.videoUrl) {
+      list.push({
+        type: 'video',
+        url: product.videoUrl,
+      });
+    }
+
+    // 3. Extra gallery images
     if (Array.isArray(product.images)) {
       product.images.forEach((img: any) => {
         const url = typeof img === 'string' ? img : img?.url;
@@ -157,14 +165,6 @@ export default function ProductDetailPage() {
             colorHex: matched?.hex,
           });
         }
-      });
-    }
-
-    // 3. Product video if available
-    if (product.videoUrl) {
-      list.push({
-        type: 'video',
-        url: product.videoUrl,
       });
     }
 

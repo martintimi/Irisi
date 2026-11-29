@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { sendCustomVendorAnnouncementEmail } from '@/lib/services/emailService';
+import { VENDOR_EMAIL_PRESETS } from '@/lib/data/vendorEmailPresets';
 import {
   sendVendorWeeklyWishesNotification,
   sendVendorInactiveCheckInNotification,
@@ -23,14 +25,27 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const action = searchParams.get('action') || 'summary';
 
-    // 1. Fetch all registered vendors
-    const { data: vendors, error: vErr } = await adminClient
-      .from('vendors')
-      .select('id, brand_name, designer_name, email, phone, location, created_at, bio');
+    // 1. Fetch all registered vendors + published product counts
+    const [{ data: vendors, error: vErr }, { data: allProducts }] = await Promise.all([
+      adminClient
+        .from('vendors')
+        .select('id, brand_name, designer_name, email, phone, location, is_verified, created_at, bio'),
+      adminClient
+        .from('products')
+        .select('id, vendor_id, is_published')
+        .eq('is_published', true),
+    ]);
 
     if (vErr || !vendors) {
       return NextResponse.json({ success: false, error: vErr?.message || 'Failed to fetch vendors' }, { status: 500 });
     }
+
+    const productCountByVendor = new Map<string, number>();
+    (allProducts || []).forEach((p: any) => {
+      const vid = String(p.vendor_id || '').toLowerCase().trim();
+      if (!vid) return;
+      productCountByVendor.set(vid, (productCountByVendor.get(vid) || 0) + 1);
+    });
 
     // 2. Fetch live products and orders to identify inactive vendors
     const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -48,25 +63,56 @@ export async function GET(request: Request) {
       });
     });
 
-    const vendorStats = vendors.map((v) => {
-      const isRecentlyActive = activeVendorIdsThisWeek.has(v.id.toLowerCase().trim());
-      return {
-        id: v.id,
-        brandName: v.brand_name,
-        email: v.email,
-        phone: v.phone,
-        city: v.location || 'Nigeria',
-        hasActivityThisWeek: isRecentlyActive,
-      };
-    });
+    const nowMs = Date.now();
+    const vendorStats = vendors
+      .map((v: any) => {
+        let isSuspended = false;
+        let hasPaidPlus = false;
+        if (typeof v.bio === 'string' && v.bio.trim().startsWith('{')) {
+          try {
+            const parsed = JSON.parse(v.bio);
+            if (parsed.approvalStatus === 'suspended') isSuspended = true;
+            hasPaidPlus =
+              parsed.plusLifetimeFree === true ||
+              (parsed.subscriptionPlan === 'plus' &&
+                (!parsed.plusExpiresAt || new Date(parsed.plusExpiresAt).getTime() > nowMs));
+          } catch {}
+        }
+        const vidLower = String(v.id || '').toLowerCase().trim();
+        const isRecentlyActive = activeVendorIdsThisWeek.has(vidLower);
+        const productCount = productCountByVendor.get(vidLower) || 0;
+        return {
+          id: v.id,
+          brandName: v.brand_name || 'Brand Partner',
+          email: v.email || '',
+          phone: v.phone || '',
+          city: v.location || '',
+          isVerified: Boolean(v.is_verified) && !isSuspended,
+          isSuspended,
+          hasPaidPlus,
+          productCount,
+          hasActivityThisWeek: isRecentlyActive,
+        };
+      })
+      .filter((v) => !v.isSuspended && v.email && v.email.includes('@'));
 
     const inactiveCount = vendorStats.filter((v) => !v.hasActivityThisWeek).length;
+    const segmentCounts = {
+      all: vendorStats.length,
+      verified: vendorStats.filter((v) => v.isVerified).length,
+      no_products: vendorStats.filter((v) => v.productCount === 0).length,
+      low_catalog: vendorStats.filter((v) => v.productCount < 5).length,
+      plus: vendorStats.filter((v) => v.hasPaidPlus).length,
+      free: vendorStats.filter((v) => !v.hasPaidPlus).length,
+    };
 
     return NextResponse.json({
       success: true,
-      totalVendors: vendors.length,
+      totalVendors: vendorStats.length,
       activeVendorsThisWeek: vendorStats.length - inactiveCount,
       inactiveVendorsThisWeek: inactiveCount,
+      segmentCounts,
+      presets: VENDOR_EMAIL_PRESETS,
       vendors: vendorStats,
       availableAutomations: [
         {
@@ -149,6 +195,225 @@ export async function POST(request: Request) {
     }
 
     const results: any[] = [];
+
+    // ========================================================================
+    // ACTION 0: CUSTOM VENDOR ANNOUNCEMENT / BROADCAST (EMAIL + OPTIONAL IN-APP BELL)
+    // ========================================================================
+    if (action === 'custom_announcement') {
+      const {
+        mode = 'broadcast', // 'broadcast' | 'single'
+        segment = 'all', // 'all' | 'verified' | 'no_products' | 'low_catalog' | 'plus' | 'free'
+        recipientEmail,
+        recipientName,
+        subject,
+        headline,
+        badgeText,
+        bodyText,
+        buttonLabel,
+        buttonUrl,
+        postInAppAnnouncement = true,
+        sendTestOnly = false,
+      } = body;
+
+      if (!subject || !headline || !bodyText) {
+        return NextResponse.json(
+          { error: 'Subject, headline, and message body are required.' },
+          { status: 400 }
+        );
+      }
+
+      // Send single test preview email to admin
+      if (sendTestOnly) {
+        const previewTo = (targetEmail || recipientEmail || '').trim();
+        if (!previewTo || !previewTo.includes('@')) {
+          return NextResponse.json({ error: 'Valid test email address is required.' }, { status: 400 });
+        }
+        const testRes = await sendCustomVendorAnnouncementEmail({
+          vendorEmail: previewTo,
+          brandName: recipientName || 'Your Brand (Test Preview)',
+          subject: `[TEST] ${subject.trim()}`,
+          headline: headline.trim(),
+          badgeText: badgeText?.trim() || 'ÌRÍSÍ Partner Announcement',
+          bodyText: bodyText.trim(),
+          buttonLabel: buttonLabel?.trim(),
+          buttonUrl: buttonUrl?.trim(),
+        });
+        if (!testRes.success) {
+          return NextResponse.json({ error: testRes.error || 'Failed to send test email.' }, { status: 500 });
+        }
+        return NextResponse.json({
+          success: true,
+          sentCount: 1,
+          message: `Test announcement preview sent to ${previewTo}!`,
+        });
+      }
+
+      // Single 1-on-1 vendor message
+      if (mode === 'single') {
+        const singleTo = (recipientEmail || targetEmail || '').trim();
+        if (!singleTo || !singleTo.includes('@')) {
+          return NextResponse.json({ error: 'Valid vendor email address is required.' }, { status: 400 });
+        }
+        const matchedVendor = vendors.find(
+          (v: any) =>
+            (targetVendorId && v.id === targetVendorId) ||
+            (v.email && v.email.toLowerCase().trim() === singleTo.toLowerCase())
+        );
+        const brandLabel = recipientName || matchedVendor?.brand_name || 'Partner Brand';
+
+        const singleRes = await sendCustomVendorAnnouncementEmail({
+          vendorEmail: singleTo,
+          brandName: brandLabel,
+          subject: subject.trim(),
+          headline: headline.trim(),
+          badgeText: badgeText?.trim() || 'ÌRÍSÍ Partner Notice',
+          bodyText: bodyText.trim(),
+          buttonLabel: buttonLabel?.trim(),
+          buttonUrl: buttonUrl?.trim(),
+        });
+
+        if (postInAppAnnouncement && matchedVendor?.id) {
+          try {
+            await adminClient.from('notifications').insert({
+              title: `VENDOR_ANNOUNCEMENT:${matchedVendor.id}`,
+              message: JSON.stringify({
+                targetVendorId: matchedVendor.id,
+                segment: 'single',
+                subject: subject.trim(),
+                headline: headline.trim(),
+                bodyText: bodyText.trim(),
+                buttonUrl: buttonUrl?.trim() || '/vendor-portal',
+                createdAt: new Date().toISOString(),
+              }),
+              type: 'vendor_announcement',
+              read: false,
+              action_url: buttonUrl?.trim() || '/vendor-portal',
+            });
+          } catch {}
+        }
+
+        if (!singleRes.success) {
+          return NextResponse.json({ error: singleRes.error || 'Failed to send vendor email.' }, { status: 500 });
+        }
+
+        return NextResponse.json({
+          success: true,
+          sentCount: 1,
+          failCount: 0,
+          message: `Announcement sent to ${brandLabel} (${singleTo})${postInAppAnnouncement ? ' + posted to their portal bell' : ''}!`,
+        });
+      }
+
+      // Broadcast mode with precision segment filtering
+      const { data: pubProducts } = await adminClient
+        .from('products')
+        .select('vendor_id')
+        .eq('is_published', true);
+
+      const prodCounts = new Map<string, number>();
+      (pubProducts || []).forEach((p: any) => {
+        const vid = String(p.vendor_id || '').toLowerCase().trim();
+        if (vid) prodCounts.set(vid, (prodCounts.get(vid) || 0) + 1);
+      });
+
+      const nowMs = Date.now();
+      const seenEmails = new Set<string>();
+      const targets = vendors.filter((v: any) => {
+        const email = String(v.email || '').toLowerCase().trim();
+        if (!email || !email.includes('@') || seenEmails.has(email)) return false;
+
+        let isSuspended = false;
+        let hasPaidPlus = false;
+        if (typeof v.bio === 'string' && v.bio.trim().startsWith('{')) {
+          try {
+            const parsed = JSON.parse(v.bio);
+            if (parsed.approvalStatus === 'suspended') isSuspended = true;
+            hasPaidPlus =
+              parsed.plusLifetimeFree === true ||
+              (parsed.subscriptionPlan === 'plus' &&
+                (!parsed.plusExpiresAt || new Date(parsed.plusExpiresAt).getTime() > nowMs));
+          } catch {}
+        }
+        if (isSuspended) return false;
+
+        const pCount = prodCounts.get(String(v.id || '').toLowerCase().trim()) || 0;
+        let matches = true;
+        if (segment === 'verified') matches = Boolean(v.is_verified);
+        else if (segment === 'no_products') matches = pCount === 0;
+        else if (segment === 'low_catalog') matches = pCount < 5;
+        else if (segment === 'plus') matches = hasPaidPlus;
+        else if (segment === 'free') matches = !hasPaidPlus;
+
+        if (matches) {
+          seenEmails.add(email);
+          return true;
+        }
+        return false;
+      });
+
+      if (targets.length === 0) {
+        return NextResponse.json(
+          { error: 'No vendors matched this segment filter.' },
+          { status: 400 }
+        );
+      }
+
+      let sentCount = 0;
+      let failCount = 0;
+
+      for (let i = 0; i < targets.length; i++) {
+        const v = targets[i];
+        try {
+          const r = await sendCustomVendorAnnouncementEmail({
+            vendorEmail: String(v.email).trim(),
+            brandName: v.brand_name || 'Partner Brand',
+            subject: subject.trim(),
+            headline: headline.trim(),
+            badgeText: badgeText?.trim() || 'ÌRÍSÍ Partner Announcement',
+            bodyText: bodyText.trim(),
+            buttonLabel: buttonLabel?.trim(),
+            buttonUrl: buttonUrl?.trim(),
+          });
+          if (r.success) sentCount++;
+          else failCount++;
+        } catch {
+          failCount++;
+        }
+
+        if (i < targets.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+      }
+
+      // Post in-app Vendor Portal announcement so targeted vendors also see it on their ringing bell!
+      if (postInAppAnnouncement) {
+        try {
+          await adminClient.from('notifications').insert({
+            title: `VENDOR_ANNOUNCEMENT:${segment}`,
+            message: JSON.stringify({
+              segment,
+              targetVendorIds: targets.map((t: any) => String(t.id || '').toLowerCase()),
+              subject: subject.trim(),
+              headline: headline.trim(),
+              bodyText: bodyText.trim(),
+              buttonUrl: buttonUrl?.trim() || '/vendor-portal',
+              createdAt: new Date().toISOString(),
+            }),
+            type: 'vendor_announcement',
+            read: false,
+            action_url: buttonUrl?.trim() || '/vendor-portal',
+          });
+        } catch {}
+      }
+
+      return NextResponse.json({
+        success: true,
+        sentCount,
+        failCount,
+        totalTargeted: targets.length,
+        message: `Vendor announcement sent to ${sentCount} brand${sentCount === 1 ? '' : 's'}${failCount > 0 ? ` (${failCount} failed)` : ''}${postInAppAnnouncement ? ' and posted to Vendor Portal alerts!' : '!'}`,
+      });
+    }
 
     // ========================================================================
     // ACTION A: SEND WEEKLY MONDAY MORNING WISHES

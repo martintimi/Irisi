@@ -204,6 +204,7 @@ function sanitizeProductForStorage(p: Product): Product {
     garmentOriginType: p.garmentOriginType,
     imageUrl: p.imageUrl || '',
     images: [], // Omit secondary images array from storage to save memory, keeping primary imageUrl intact
+    videoUrl: p.videoUrl,
     dispatchDays: p.dispatchDays,
     shippingRates: p.shippingRates,
     weightKg: p.weightKg,

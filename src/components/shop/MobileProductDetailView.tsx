@@ -298,11 +298,14 @@ export default function MobileProductDetailView({ product, reviewsData }: Mobile
     }, 250);
   };
 
-  // Multi-media gallery items (Photos + Catwalk Video)
+  // Multi-media gallery items (Cover Photo first -> Motion Video second so shoppers see it on first swipe -> Extra Angles)
   const mediaItems = useMemo(() => {
     const items: Array<{ type: 'image' | 'video'; url: string }> = [];
     if (product.imageUrl) {
       items.push({ type: 'image', url: product.imageUrl });
+    }
+    if (product.videoUrl) {
+      items.push({ type: 'video', url: product.videoUrl });
     }
     if (Array.isArray(product.images)) {
       product.images.forEach((img: string) => {
@@ -310,9 +313,6 @@ export default function MobileProductDetailView({ product, reviewsData }: Mobile
           items.push({ type: 'image', url: img });
         }
       });
-    }
-    if (product.videoUrl) {
-      items.push({ type: 'video', url: product.videoUrl });
     }
     return items.length > 0 ? items : [{ type: 'image', url: '/images/no-product.svg' }];
   }, [product.imageUrl, product.videoUrl, product.images]);

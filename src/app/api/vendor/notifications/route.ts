@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 
 export async function GET(request: Request) {
   try {
@@ -163,6 +164,57 @@ export async function GET(request: Request) {
       }
     } catch (invNotifErr) {
       console.warn('Error fetching inventory notifications:', invNotifErr);
+    }
+
+    // 3. Fetch recent Admin Platform Announcements addressed to all vendors or this vendor
+    try {
+      const adminClient = createAdminClient();
+      const fourteenDaysAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+      const { data: annRows } = await adminClient
+        .from('notifications')
+        .select('id, title, message, action_url, created_at')
+        .eq('type', 'vendor_announcement')
+        .gte('created_at', fourteenDaysAgo)
+        .order('created_at', { ascending: false })
+        .limit(10);
+
+      for (const row of annRows || []) {
+        try {
+          const parsed = JSON.parse(row.message || '{}');
+          const singleTarget = String(parsed.targetVendorId || '').toLowerCase().trim();
+          const targetIds: string[] = Array.isArray(parsed.targetVendorIds)
+            ? parsed.targetVendorIds.map((x: any) => String(x || '').toLowerCase().trim())
+            : [];
+          const isForThisVendor =
+            (singleTarget && singleTarget === vendorId) ||
+            (targetIds.length > 0 && targetIds.includes(vendorId)) ||
+            (!singleTarget && targetIds.length === 0);
+
+          if (!isForThisVendor) continue;
+
+          const dest = parsed.buttonUrl || row.action_url || '/vendor-portal';
+          const safeLink = dest.startsWith('http')
+            ? (() => {
+                try {
+                  return new URL(dest).pathname || '/vendor-portal';
+                } catch {
+                  return '/vendor-portal';
+                }
+              })()
+            : dest;
+
+          notifications.push({
+            id: `notif-ann-${row.id}`,
+            type: 'admin_announcement',
+            title: `📣 ${parsed.headline || parsed.subject || 'ÌRÍSÍ Announcement'}`,
+            message: String(parsed.bodyText || '').replace(/\s+/g, ' ').trim().slice(0, 140),
+            createdAt: parsed.createdAt || row.created_at || new Date().toISOString(),
+            link: safeLink,
+          });
+        } catch {}
+      }
+    } catch (annErr) {
+      console.warn('Error fetching vendor announcements:', annErr);
     }
 
     // Sort newest first

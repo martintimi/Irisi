@@ -20,6 +20,7 @@ import VendorLuxuryLoader from '@/components/vendor/VendorLuxuryLoader';
 import { compressImage, compressImageToFile } from '@/lib/utils/imageUtils';
 import { detectGarmentColor, FASHION_COLOR_PALETTE } from '@/lib/utils/colorDetector';
 import { trimVideoInBrowser } from '@/lib/utils/clientVideoTrimmer';
+import { uploadVideoDirectToCloudinary } from '@/lib/utils/directVideoUpload';
 import { parseAndNormalizeColors, STANDARD_FASHION_COLORS, resolveColorNameToHex } from '@/lib/utils/colorUtils';
 import { matchesVendorSpecialtyCategory, getSpecialtyFocusLabel } from '@/lib/utils/vendorCategoryMatcher';
 import { getVendorCache, setVendorCache } from '@/lib/cache/vendorPortalCache';
@@ -838,46 +839,25 @@ export default function PublishGarmentPage() {
     setIsVideoUploading(true);
     setVideoError('');
     setPendingTrimFile(null);
+    setTrimProgress(0);
     try {
-      const formData = new FormData();
-      formData.append('file', fileToUpload);
-      if (fallbackTrim) {
-        formData.append('trim', 'true');
-      }
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData,
+      const uploaded = await uploadVideoDirectToCloudinary(fileToUpload, {
+        folder: 'veyra_drops',
+        trimSeconds: fallbackTrim ? 10 : undefined,
+        onProgress: (pct) => setTrimProgress(pct),
       });
-      const data = await res.json();
-      if (res.ok && data.url) {
-        setVideoPreview(data.url);
-        setVideoFile(fileToUpload);
-        setVideoError('');
-        setPendingTrimFile(null);
-      } else {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          setVideoPreview(reader.result as string);
-          setVideoFile(fileToUpload);
-          setVideoError('');
-          setPendingTrimFile(null);
-        };
-        reader.readAsDataURL(fileToUpload);
-      }
-    } catch (err) {
-      console.error('Video upload error:', err);
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setVideoPreview(reader.result as string);
-        setVideoFile(fileToUpload);
-        setVideoError('');
-        setPendingTrimFile(null);
-      };
-      reader.readAsDataURL(fileToUpload);
-    } finally {
-      setIsVideoUploading(false);
+      setVideoPreview(uploaded.url);
+      setVideoFile(fileToUpload);
       setVideoError('');
       setPendingTrimFile(null);
+    } catch (err: any) {
+      console.error('Direct video upload error:', err);
+      setVideoPreview(null);
+      setVideoFile(null);
+      setVideoError(err?.message || 'Video upload failed. Please check your connection and try again.');
+    } finally {
+      setIsVideoUploading(false);
+      setTrimProgress(0);
     }
   };
 
@@ -1027,6 +1007,11 @@ export default function PublishGarmentPage() {
 
     if (uploadedImages.length === 0 && !imagePreview) {
       setErrorMessage('Please upload at least one product photo for your piece.');
+      return;
+    }
+
+    if (isVideoUploading || isTrimmingVideo) {
+      setErrorMessage('Your product video is still uploading. Please wait a few seconds before publishing.');
       return;
     }
 

@@ -1363,9 +1363,9 @@ export default function SuperAdminPage() {
     },
     {
       id: 'communications',
-      label: 'Shopper Mails & Broadcast',
+      label: 'Mails & Announcements',
       icon: Mail,
-      badge: 'Live',
+      badge: 'Vendors + Shoppers',
       badgeColor: 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30'
     },
     {
@@ -2980,13 +2980,23 @@ export default function SuperAdminPage() {
                   </p>
                 </div>
 
-                <button
-                  onClick={fetchVendorsList}
-                  className="px-4 py-2 rounded-full surface-card border border-[var(--border-subtle)] text-xs font-mono-luxury uppercase font-bold text-[var(--text-primary)] hover:border-[var(--gold-accent)] transition-all flex items-center gap-2 cursor-pointer self-start md:self-auto"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${isLoadingVendors ? 'animate-spin' : ''}`} />
-                  <span>Refresh Brands</span>
-                </button>
+                <div className="flex items-center gap-2.5 flex-wrap self-start md:self-auto">
+                  <Link
+                    href="/admin/communications?audience=vendors"
+                    className="px-4 py-2 rounded-full bg-[var(--text-primary)] text-[var(--bg-primary)] text-xs font-mono-luxury uppercase hover:opacity-90 transition-all flex items-center gap-2 cursor-pointer"
+                  >
+                    <Mail className="h-3.5 w-3.5 text-[var(--gold-accent)]" />
+                    <span>Announce to Vendors</span>
+                  </Link>
+
+                  <button
+                    onClick={fetchVendorsList}
+                    className="px-4 py-2 rounded-full surface-card border border-[var(--border-subtle)] text-xs font-mono-luxury uppercase font-bold text-[var(--text-primary)] hover:border-[var(--gold-accent)] transition-all flex items-center gap-2 cursor-pointer"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isLoadingVendors ? 'animate-spin' : ''}`} />
+                    <span>Refresh Brands</span>
+                  </button>
+                </div>
               </div>
 
               {/* Status Counters */}
