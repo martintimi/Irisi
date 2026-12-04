@@ -152,7 +152,8 @@ export default function MobileVendorPublish({
     return isBoutique ? MALE_CATEGORIES.filter(c => c.group !== 'native' && c.generalCat !== 'native') : MALE_CATEGORIES;
   }, [isBoutique]);
 
-  const [genderTarget, setGenderTarget] = useState<GenderTarget>('male');
+  const [genderTarget, setGenderTarget] = useState<GenderTarget | ''>('');
+  const genderSectionRef = useRef<HTMLDivElement>(null);
   const [catFilterTab, setCatFilterTab] = useState<'all' | 'apparel' | 'footwear' | 'accessories' | 'perfume' | 'wigs'>(
     vendorSpecialty === 'perfume' ? 'perfume' :
     vendorSpecialty === 'wigs' ? 'wigs' :
@@ -338,7 +339,6 @@ export default function MobileVendorPublish({
       } else if (spec === 'wigs') {
         setCatFilterTab('wigs');
         setCategory('wigs');
-        setGenderTarget('female');
         setSubCategory('women_bone_straight');
         setSizeStock({
           '10"': { enabled: false, quantity: '' },
@@ -598,7 +598,7 @@ export default function MobileVendorPublish({
         body: JSON.stringify({
           title: name.trim(),
           category: subCategory,
-          genderTarget,
+          genderTarget: genderTarget || 'unisex',
           vendorType: vendorProfile.vendorType,
           brandName: vendorProfile.brandName,
           imageUrl: uploadedImages[0]?.url || imagePreview || null
@@ -993,6 +993,7 @@ export default function MobileVendorPublish({
     .reduce((sum, s) => sum + (s?.quantity === '' ? 0 : Number(s?.quantity || 0)), 0);
 
   const handleResetForm = () => {
+    setGenderTarget('');
     setName('');
     setRawPrice('');
     setDescription('');
@@ -1041,6 +1042,18 @@ export default function MobileVendorPublish({
     if (isSubmitting) return; // Prevent double-clicks
     setErrorMessage('');
 
+    if (uploadedImages.length === 0 && !imagePreview) {
+      setErrorMessage('Please upload at least one product photo for your piece');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (!genderTarget) {
+      setErrorMessage('Please select who this piece is for (Men, Women, or Unisex)');
+      genderSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
     if (!name.trim()) {
       setErrorMessage('Please enter product title');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1056,12 +1069,6 @@ export default function MobileVendorPublish({
     const enabledSizes = Object.keys(sizeStock).filter(s => sizeStock[s]?.enabled && Number(sizeStock[s]?.quantity) > 0);
     if (enabledSizes.length === 0) {
       setErrorMessage((category === 'accessories' || category === 'bags') ? 'Please set stock quantity' : 'Enable at least one size with stock');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-
-    if (uploadedImages.length === 0 && !imagePreview) {
-      setErrorMessage('Please upload at least one product photo for your piece');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -1301,37 +1308,6 @@ export default function MobileVendorPublish({
           <span className="text-[10px] font-mono-luxury text-emerald-500 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 shrink-0">
             {totalStock} units
           </span>
-        </div>
-
-        {/* Gender Tabs (Clean Luxury Underline, No Background Color) */}
-        <div className="flex items-center justify-around border-b border-[var(--border-subtle)] pt-1 pb-0">
-          {(['male', 'female', 'unisex'] as GenderTarget[]).map((gt) => (
-            <button
-              key={gt}
-              type="button"
-              onClick={() => {
-                setGenderTarget(gt);
-                const list = gt === 'male' ? MALE_CATEGORIES : gt === 'female' ? FEMALE_CATEGORIES : UNISEX_CATEGORIES;
-                const filtered = vendorSpecialty === 'perfume'
-                  ? list.filter(c => c.group === 'perfume' || c.generalCat === 'perfume')
-                  : vendorSpecialty === 'wigs'
-                  ? list.filter(c => c.group === 'wigs' || c.generalCat === 'wigs')
-                  : isBoutique
-                  ? list.filter(c => c.group !== 'native' && c.generalCat !== 'native')
-                  : list;
-                if (filtered.length > 0) {
-                  handleCategorySelect(filtered[0].id, filtered[0].generalCat);
-                }
-              }}
-              className={`pb-2.5 px-4 text-xs font-mono-luxury uppercase font-bold tracking-wider transition-all cursor-pointer ${
-                genderTarget === gt
-                  ? 'text-[var(--gold-accent)] border-b-2 border-[var(--gold-accent)] font-extrabold'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] border-b-2 border-transparent'
-              }`}
-            >
-              {gt === 'male' ? 'Men' : gt === 'female' ? 'Women' : 'Unisex'}
-            </button>
-          ))}
         </div>
       </div>
 
@@ -1730,10 +1706,73 @@ export default function MobileVendorPublish({
         </div>
       </div>
 
-      {/* 3. Title, Price & Category */}
+      {/* 3. Select Target Gender (Required — Placed After Photos & Video, No Default) */}
+      <div
+        ref={genderSectionRef}
+        className={`p-4 rounded-3xl surface-card border space-y-3 shadow-sm font-mono-luxury text-xs transition-colors ${
+          !genderTarget && errorMessage.toLowerCase().includes('men, women')
+            ? 'border-rose-500/60 bg-rose-500/[0.04]'
+            : 'border-[var(--border-subtle)]'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs uppercase font-bold text-[var(--text-primary)] block">
+            3. Select Gender <strong className="text-rose-400">*</strong>
+          </span>
+          <span className={`text-[10px] ${genderTarget ? 'text-emerald-400 font-bold' : 'text-amber-400'}`}>
+            {genderTarget
+              ? genderTarget === 'male'
+                ? 'Men Selected'
+                : genderTarget === 'female'
+                ? 'Women Selected'
+                : 'Unisex Selected'
+              : 'Tap to choose'}
+          </span>
+        </div>
+        <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">
+          Choose which department shoppers will find this piece under.
+        </p>
+        <div className="grid grid-cols-3 gap-2">
+          {(['male', 'female', 'unisex'] as GenderTarget[]).map((gt) => {
+            const isSelected = genderTarget === gt;
+            return (
+              <button
+                key={gt}
+                type="button"
+                onClick={() => {
+                  setGenderTarget(gt);
+                  if (errorMessage.toLowerCase().includes('men, women')) {
+                    setErrorMessage('');
+                  }
+                  const list = gt === 'male' ? MALE_CATEGORIES : gt === 'female' ? FEMALE_CATEGORIES : UNISEX_CATEGORIES;
+                  const filtered = vendorSpecialty === 'perfume'
+                    ? list.filter(c => c.group === 'perfume' || c.generalCat === 'perfume')
+                    : vendorSpecialty === 'wigs'
+                    ? list.filter(c => c.group === 'wigs' || c.generalCat === 'wigs')
+                    : isBoutique
+                    ? list.filter(c => c.group !== 'native' && c.generalCat !== 'native')
+                    : list;
+                  if (filtered.length > 0) {
+                    handleCategorySelect(filtered[0].id, filtered[0].generalCat);
+                  }
+                }}
+                className={`py-3 px-2 rounded-2xl text-xs font-mono-luxury uppercase font-bold tracking-wider border transition-all cursor-pointer active:scale-95 ${
+                  isSelected
+                    ? 'bg-[var(--gold-accent)] text-black border-[var(--gold-accent)] shadow-md'
+                    : 'bg-[var(--bg-primary)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--gold-accent)]/50'
+                }`}
+              >
+                {gt === 'male' ? 'Men' : gt === 'female' ? 'Women' : 'Unisex'}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 4. Title, Price & Category */}
       <div className="p-4 rounded-3xl surface-card border border-[var(--border-subtle)] space-y-3 shadow-sm font-mono-luxury text-xs">
         <span className="text-xs uppercase font-bold text-[var(--text-primary)] block">
-          2. Piece Details & Category
+          4. Piece Details &amp; Category
         </span>
 
         <div>
