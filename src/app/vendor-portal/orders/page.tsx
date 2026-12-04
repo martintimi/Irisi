@@ -18,6 +18,7 @@ import confetti from 'canvas-confetti';
 
 import { isBoutiqueVendor } from '@/types';
 import { supabase } from '@/lib/supabase/client';
+import { computePackageSlaInfo, computeEscrowInspectionWindow, hasAnyFitNotes } from '@/lib/utils/orderSla';
 
 export default function VendorOrdersPage() {
   const { vendorProfile, updateOrderStatus } = useStore();
@@ -228,10 +229,15 @@ export default function VendorOrdersPage() {
         ? 'Package item(s) securely and take to local motor park. Customer pays driver collection fee upon arrival.'
         : (courierServiceType === 'pickup' ? `${courierName} dispatch rider will arrive for pickup at your registered address.` : 'Drop off at nearest courier office.'));
 
+    const slaInfo = computePackageSlaInfo(myPkg, ord.createdAt || ord.created_at, items);
+    const escrowWindow = computeEscrowInspectionWindow(myPkg, ord);
+    const fitNotes = ord.fitNotes || ord.customer_measurements?.fitNotes || null;
+
     return {
       id: ord.id,
       orderNumber: ord.orderNumber || ord.id,
       date: ord.date,
+      createdAt: ord.createdAt || ord.created_at,
       customerName: ord.customerName || 'Customer',
       customerPhone: ord.customerPhone || '',
       customerEmail: ord.customerEmail || '',
@@ -259,6 +265,10 @@ export default function VendorOrdersPage() {
       dropoffStation,
       instructions,
       deliveryIssue: myPkg.deliveryIssue || null,
+      preDispatchProofUrl: myPkg.preDispatchProofUrl || '',
+      fitNotes,
+      slaInfo,
+      escrowWindow,
     };
   }).filter(Boolean);
 
@@ -554,9 +564,30 @@ export default function VendorOrdersPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2 flex-wrap">
+                  {ord.trackingStage < 3 && ord.slaInfo && (
+                    <span
+                      className={`px-3 py-1 rounded-full text-[11px] font-mono-luxury border flex items-center gap-1.5 ${
+                        ord.slaInfo.isCancelled
+                          ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                          : ord.slaInfo.isOverdue
+                          ? 'bg-rose-500/15 text-rose-400 border-rose-500/30 animate-pulse'
+                          : ord.slaInfo.isMadeToOrder
+                          ? 'bg-[var(--gold-subtle)] text-[var(--gold-accent)] border-[var(--gold-accent)]/30'
+                          : 'bg-[var(--bg-secondary)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                      }`}
+                    >
+                      <Clock className="h-3 w-3 shrink-0" />
+                      <span>
+                        {ord.slaInfo.isMadeToOrder ? 'Made to Order · ' : 'Dispatch SLA · '}
+                        {ord.slaInfo.humanRemaining}
+                      </span>
+                    </span>
+                  )}
                   <span className={`px-3 py-1 rounded-full text-xs font-mono-luxury font-bold uppercase ${
-                    ord.trackingStage === 4
+                    ord.slaInfo?.isCancelled
+                      ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                      : ord.trackingStage === 4
                       ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
                       : ord.trackingStage === 3
                       ? 'bg-[var(--gold-subtle)] text-[var(--gold-accent)] border border-[var(--gold-accent)]/30'
@@ -564,10 +595,43 @@ export default function VendorOrdersPage() {
                       ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
                       : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                   }`}>
-                    {ord.trackingStage === 4 ? 'Delivered' : ord.trackingStage === 3 ? 'Dispatched' : ord.trackingStage === 2 ? 'Packing Ready' : 'Escrow Secured'}
+                    {ord.slaInfo?.isCancelled
+                      ? 'Cancelled (SLA)'
+                      : ord.trackingStage === 4
+                      ? (ord.escrowWindow?.isReleased ? 'Delivered · Settled' : 'Delivered · 48h Check')
+                      : ord.trackingStage === 3
+                      ? 'Dispatched'
+                      : ord.trackingStage === 2
+                      ? 'Packing Ready'
+                      : 'Escrow Secured'}
                   </span>
                 </div>
               </div>
+
+              {/* Optional Buyer Tailoring Fit Notes (Made-to-Order) */}
+              {hasAnyFitNotes(ord.fitNotes) && (
+                <div className="p-3.5 rounded-2xl bg-[var(--gold-subtle)]/25 border border-[var(--gold-accent)]/35 flex flex-wrap items-center gap-3 text-xs font-mono-luxury">
+                  <div className="flex items-center gap-1.5 text-[var(--gold-accent)] uppercase text-[10px] tracking-wider font-bold">
+                    <Ruler className="h-3.5 w-3.5" />
+                    <span>Buyer Fit Notes:</span>
+                  </div>
+                  {ord.fitNotes?.height && (
+                    <span className="px-2.5 py-1 rounded-full bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-[var(--text-primary)]">
+                      Height: <strong>{ord.fitNotes.height}</strong>
+                    </span>
+                  )}
+                  {ord.fitNotes?.topLength && (
+                    <span className="px-2.5 py-1 rounded-full bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-[var(--text-primary)]">
+                      Top Length: <strong>{ord.fitNotes.topLength}</strong>
+                    </span>
+                  )}
+                  {ord.fitNotes?.trouserLength && (
+                    <span className="px-2.5 py-1 rounded-full bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-[var(--text-primary)]">
+                      Trouser Length: <strong>{ord.fitNotes.trouserLength}</strong>
+                    </span>
+                  )}
+                </div>
+              )}
 
               {/* Animated Visual Order Stage Strip (Rider In Transit / Needs Action / Delivered Seal) */}
               <div className="rounded-2xl overflow-hidden border border-[var(--border-subtle)]">

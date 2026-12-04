@@ -52,6 +52,10 @@ export async function POST(request: Request) {
         typeof body?.requirePlusForStorefront === 'boolean'
           ? body.requirePlusForStorefront
           : existing.requirePlusForStorefront,
+      autoReleaseEscrow48h:
+        typeof body?.autoReleaseEscrow48h === 'boolean'
+          ? body.autoReleaseEscrow48h
+          : existing.autoReleaseEscrow48h,
       updatedAt: new Date().toISOString(),
     });
 

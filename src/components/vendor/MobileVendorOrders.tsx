@@ -230,6 +230,47 @@ export default function MobileVendorOrders({
                   )}
                 </div>
 
+                {/* Dispatch SLA Countdown & Optional Buyer Fit Notes */}
+                {(ord.trackingStage < 3 && ord.slaInfo) && (
+                  <div
+                    className={`px-4 py-2 border-b border-[var(--border-subtle)] text-[11px] font-mono-luxury flex items-center justify-between gap-2 ${
+                      ord.slaInfo.isCancelled || ord.slaInfo.isOverdue
+                        ? 'bg-rose-500/10 text-rose-400'
+                        : ord.slaInfo.isMadeToOrder
+                        ? 'bg-[var(--gold-subtle)]/25 text-[var(--gold-accent)]'
+                        : 'bg-[var(--bg-primary)]/30 text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <span>{ord.slaInfo.isMadeToOrder ? `Made to Order (${ord.slaInfo.productionDaysLabel})` : 'Dispatch SLA'}</span>
+                    <span className="font-bold">{ord.slaInfo.humanRemaining}</span>
+                  </div>
+                )}
+
+                {ord.fitNotes && (ord.fitNotes.height || ord.fitNotes.topLength || ord.fitNotes.trouserLength) && (
+                  <div className="px-4 py-2.5 bg-[var(--gold-subtle)]/20 border-b border-[var(--border-subtle)] space-y-1">
+                    <span className="text-[9.5px] font-mono-luxury uppercase tracking-wider text-[var(--gold-accent)] block">
+                      Buyer Fit Notes
+                    </span>
+                    <div className="flex flex-wrap gap-1.5 text-[11px] font-mono-luxury text-[var(--text-primary)]">
+                      {ord.fitNotes.height && (
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--bg-primary)] border border-[var(--border-subtle)]">
+                          Height: {ord.fitNotes.height}
+                        </span>
+                      )}
+                      {ord.fitNotes.topLength && (
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--bg-primary)] border border-[var(--border-subtle)]">
+                          Top: {ord.fitNotes.topLength}
+                        </span>
+                      )}
+                      {ord.fitNotes.trouserLength && (
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--bg-primary)] border border-[var(--border-subtle)]">
+                          Trouser: {ord.fitNotes.trouserLength}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {/* Ordered Items */}
                 <div className="divide-y divide-[var(--border-subtle)]">
                   {(ord.items || []).map((item: any, idx: number) => (

@@ -174,8 +174,9 @@ export default function PublishGarmentPage() {
   // Mode: single garment or multi-photo batch drop
   const [uploadMode, setUploadMode] = useState<'single' | 'batch'>('single');
 
-  // Department / Gender Filter: male | female | unisex
-  const [genderTarget, setGenderTarget] = useState<GenderTarget>(vendorSpecialty === 'wigs' ? 'female' : 'male');
+  // Department / Gender Filter: male | female | unisex (intentionally empty by default so vendor must choose)
+  const [genderTarget, setGenderTarget] = useState<GenderTarget | ''>('');
+  const genderSectionRef = useRef<HTMLDivElement>(null);
   const [catFilterTab, setCatFilterTab] = useState<'all' | 'apparel' | 'footwear' | 'accessories' | 'perfume' | 'wigs'>(
     vendorSpecialty === 'perfume' ? 'perfume' :
     vendorSpecialty === 'wigs' ? 'wigs' :
@@ -374,7 +375,6 @@ export default function PublishGarmentPage() {
         } else if (spec === 'wigs') {
           setCatFilterTab('wigs');
           setCategory('wigs');
-          setGenderTarget('female');
           setSubCategory('women_bone_straight');
           setSizeStock({
             '10"': { enabled: false, quantity: '' },
@@ -590,7 +590,7 @@ export default function PublishGarmentPage() {
         body: JSON.stringify({
           title: name.trim(),
           category: subCategory,
-          genderTarget,
+          genderTarget: genderTarget || 'unisex',
           vendorType: vendorProfile.vendorType,
           brandName: vendorProfile.brandName,
           imageUrl: uploadedImages[0]?.url || imagePreview || null
@@ -989,6 +989,17 @@ export default function PublishGarmentPage() {
     e.preventDefault();
     setErrorMessage('');
 
+    if (uploadedImages.length === 0 && !imagePreview) {
+      setErrorMessage('Please upload at least one product photo for your piece.');
+      return;
+    }
+
+    if (!genderTarget) {
+      setErrorMessage('Please select who this piece is for (Men, Women, or Unisex).');
+      genderSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
     if (!name.trim()) {
       setErrorMessage('Please enter a product title.');
       return;
@@ -1002,11 +1013,6 @@ export default function PublishGarmentPage() {
     const enabledSizes = Object.keys(sizeStock).filter(s => sizeStock[s]?.enabled && Number(sizeStock[s]?.quantity) > 0);
     if (enabledSizes.length === 0) {
       setErrorMessage((category === 'accessories' || category === 'bags') ? 'Please specify available stock quantity.' : 'Please enable at least one size with stock quantity.');
-      return;
-    }
-
-    if (uploadedImages.length === 0 && !imagePreview) {
-      setErrorMessage('Please upload at least one product photo for your piece.');
       return;
     }
 
@@ -1136,6 +1142,7 @@ export default function PublishGarmentPage() {
   };
 
   const resetForm = () => {
+    setGenderTarget('');
     setName('');
     setRawPrice('');
     setWeightKg('');
@@ -1380,24 +1387,6 @@ export default function PublishGarmentPage() {
           <p className="text-xs font-mono-luxury text-[var(--text-secondary)] mt-1">
             Publish apparel, footwear, slides, caps, jewelry, and luxury accessories to your live storefront.
           </p>
-        </div>
-
-        {/* Gender / Department Switcher (Clean Underline Tabs, No Background Color) */}
-        <div className="flex items-center gap-6 border-b border-[var(--border-subtle)] shrink-0 pb-0">
-          {(['male', 'female', 'unisex'] as GenderTarget[]).map((gt) => (
-            <button
-              key={gt}
-              type="button"
-              onClick={() => setGenderTarget(gt)}
-              className={`pb-2 px-1 text-xs font-mono-luxury uppercase font-bold tracking-wider transition-all cursor-pointer ${
-                genderTarget === gt
-                  ? 'text-[var(--gold-accent)] border-b-2 border-[var(--gold-accent)] font-extrabold'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] border-b-2 border-transparent'
-              }`}
-            >
-              <span>{gt === 'male' ? 'Men' : gt === 'female' ? 'Women' : 'Unisex'}</span>
-            </button>
-          ))}
         </div>
       </div>
 
@@ -1858,10 +1847,65 @@ export default function PublishGarmentPage() {
             </div>
           </div>
 
-          {/* Section 3: Piece Details & Pricing */}
+          {/* Section 3: Select Target Gender (Required — Placed After Photos & Video, No Default) */}
+          <div
+            ref={genderSectionRef}
+            className={`p-6 sm:p-8 rounded-3xl surface-card border space-y-4 transition-colors ${
+              !genderTarget && errorMessage.toLowerCase().includes('men, women')
+                ? 'border-rose-500/60 bg-rose-500/[0.04]'
+                : 'border-[var(--border-subtle)]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <span className="text-xs font-mono-luxury uppercase tracking-wider text-[var(--text-primary)] font-bold block">
+                  3. Select Gender / Department <strong className="text-rose-400">*</strong>
+                </span>
+                <p className="text-xs text-[var(--text-secondary)] font-mono-luxury mt-1">
+                  Choose who this piece is made for so shoppers find it in the right section (no default is pre-selected).
+                </p>
+              </div>
+              <span className={`text-[11px] font-mono-luxury shrink-0 ${genderTarget ? 'text-emerald-400 font-bold' : 'text-amber-400'}`}>
+                {genderTarget
+                  ? genderTarget === 'male'
+                    ? 'Men Selected'
+                    : genderTarget === 'female'
+                    ? 'Women Selected'
+                    : 'Unisex Selected'
+                  : 'Selection Required'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3 max-w-xl">
+              {(['male', 'female', 'unisex'] as GenderTarget[]).map((gt) => {
+                const isSelected = genderTarget === gt;
+                return (
+                  <button
+                    key={gt}
+                    type="button"
+                    onClick={() => {
+                      setGenderTarget(gt);
+                      if (errorMessage.toLowerCase().includes('men, women')) {
+                        setErrorMessage('');
+                      }
+                    }}
+                    className={`py-3.5 px-4 rounded-2xl text-xs font-mono-luxury uppercase font-bold tracking-wider border transition-all cursor-pointer active:scale-95 ${
+                      isSelected
+                        ? 'bg-[var(--gold-accent)] text-black border-[var(--gold-accent)] shadow-md'
+                        : 'bg-[var(--bg-primary)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--gold-accent)]/60 hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {gt === 'male' ? 'Men' : gt === 'female' ? 'Women' : 'Unisex'}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Section 4: Piece Details & Pricing */}
           <div className="p-6 sm:p-8 rounded-3xl surface-card border border-[var(--border-subtle)] space-y-6">
             <span className="text-xs font-mono-luxury uppercase tracking-wider text-[var(--text-primary)] font-bold block">
-              3. Piece Details & Pricing
+              4. Piece Details &amp; Pricing
             </span>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
@@ -2556,6 +2600,11 @@ export default function PublishGarmentPage() {
                   e.preventDefault();
                   if (isSubmitting) return;
                   const numericPrice = Number(rawPrice.replace(/[^0-9.]/g, ''));
+                  if (!genderTarget) {
+                    setErrorMessage('Please select who this piece is for (Men, Women, or Unisex).');
+                    genderSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    return;
+                  }
                   if (!name.trim()) {
                     setErrorMessage('Please enter garment name.');
                     return;
