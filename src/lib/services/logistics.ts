@@ -15,6 +15,7 @@ import {
   MotorParkTerminal,
   LocationServiceabilityResult
 } from '@/lib/logistics/motorParks';
+import { DispatchZoneConfig } from '@/lib/config/dispatchConfig';
 
 export {
   getProductWeightProfile,
@@ -213,9 +214,12 @@ export async function getOrValidateAddressCode(
 }
 
 /**
- * Fetch live rates from Shipbubble or Intelligent Nigerian Distance Matrix
+ * Fetch live rates from Platform Flat Zone Pricing, Shipbubble, or Intelligent Distance Matrix
  */
-export async function calculateLiveShippingRate(pkg: PackageShippingRequest): Promise<PackageRateResult> {
+export async function calculateLiveShippingRate(
+  pkg: PackageShippingRequest,
+  zoneConfig?: DispatchZoneConfig | null
+): Promise<PackageRateResult> {
   const originState = normalizeState(pkg.originState || 'Lagos');
   const originCity = (pkg.originCity || 'Lagos').trim();
   const destState = normalizeState(pkg.destinationState || 'Lagos');
@@ -249,12 +253,13 @@ export async function calculateLiveShippingRate(pkg: PackageShippingRequest): Pr
   const destRegion = REGIONS[destState] || 'SouthWest';
   const isSameRegion = originRegion === destRegion;
 
-  // Extra weight surcharge for packages exceeding standard 2kg tier (₦600 per extra kg)
-  const extraWeightSurcharge = packageWeight > 2 ? Math.ceil(packageWeight - 2) * 600 : 0;
+  // Extra weight surcharge for packages exceeding standard 2kg tier
+  const extraKgUnitFee = zoneConfig?.extraKgFee !== undefined ? Number(zoneConfig.extraKgFee) : 600;
+  const extraWeightSurcharge = packageWeight > 2 ? Math.ceil(packageWeight - 2) * extraKgUnitFee : 0;
 
-  // 2. Real Shipbubble Live Carrier API Integration
+  // 2. Real Shipbubble Live Carrier API Integration (only if platform flat zone rates aren't active)
   const shipbubbleKey = process.env.SHIPBUBBLE_API_KEY;
-  if (shipbubbleKey && !isSameCity) {
+  if (shipbubbleKey && !isSameCity && !zoneConfig?.usePlatformZoneRates) {
     try {
       const senderCode = await getOrValidateAddressCode(shipbubbleKey, {
         name: pkg.vendorName || 'IRISI Atelier',
@@ -384,32 +389,45 @@ export async function calculateLiveShippingRate(pkg: PackageShippingRequest): Pr
     }
   }
 
-  // 3. Nigerian Delivery Rate Engine (Strictly uses Vendor's Configured Atelier Shipping Rates)
+  // 3. Flat Zone Delivery Rate Engine (Admin-Controlled Instant Checkout Rates -> Vendor Fallback)
   const rates = pkg.shippingRates;
+  const useZoneRates = Boolean(zoneConfig?.usePlatformZoneRates);
   let baseDoorstepFee: number;
   let deliveryEta = '2-4 business days';
-  let courierName = 'Interstate Doorstep Courier';
+  let courierName = 'ÌRÍSÍ Interstate Partner Network';
 
   if (isSameCity) {
-    baseDoorstepFee = rates?.sameCity !== undefined
-      ? Number(rates.sameCity)
-      : 1000;
-    deliveryEta = 'Same-day / 24h Express';
-    courierName = 'Direct Dispatch Rider (Local)';
-  } else if (isSameState || isSameRegion) {
-    baseDoorstepFee = rates?.closeHub !== undefined
-      ? Number(rates.closeHub)
+    baseDoorstepFee = useZoneRates
+      ? Number(zoneConfig!.sameCityFee)
       : rates?.sameCity !== undefined
       ? Number(rates.sameCity)
+      : 1500;
+    deliveryEta = 'Same-day · 2–5 hrs';
+    courierName = useZoneRates ? 'ÌRÍSÍ Express Dispatch (Same-City)' : 'Direct Dispatch Rider (Local)';
+  } else if (isSameState) {
+    baseDoorstepFee = useZoneRates
+      ? Number(zoneConfig!.sameStateFee)
+      : rates?.closeHub !== undefined
+      ? Number(rates.closeHub)
       : 2500;
-    deliveryEta = '1-2 business days';
-    courierName = isSameState ? 'Intra-State Express Courier' : 'Regional Linehaul Courier';
+    deliveryEta = 'Same-day – 24 hrs';
+    courierName = useZoneRates ? 'ÌRÍSÍ State Dispatch Rider' : 'Intra-State Express Courier';
+  } else if (isSameRegion) {
+    baseDoorstepFee = useZoneRates
+      ? Number(zoneConfig!.nearbyRegionFee)
+      : rates?.closeHub !== undefined
+      ? Number(rates.closeHub)
+      : 3500;
+    deliveryEta = '1–2 business days';
+    courierName = useZoneRates ? 'ÌRÍSÍ Regional Express' : 'Regional Linehaul Courier';
   } else {
-    baseDoorstepFee = rates?.interstate !== undefined
+    baseDoorstepFee = useZoneRates
+      ? Number(zoneConfig!.interstateFee)
+      : rates?.interstate !== undefined
       ? Number(rates.interstate)
-      : 4500;
-    deliveryEta = '2-4 business days';
-    courierName = 'National Express Courier';
+      : 5500;
+    deliveryEta = '2–4 business days';
+    courierName = useZoneRates ? 'ÌRÍSÍ Interstate Partner Network' : 'National Express Courier';
   }
 
   const finalDoorstepFee = baseDoorstepFee + extraWeightSurcharge;

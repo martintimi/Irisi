@@ -23,6 +23,7 @@ import AdminCategoriesManager from '@/components/admin/AdminCategoriesManager';
 import AdminProductEditModal from '@/components/admin/AdminProductEditModal';
 import AdminShopperEmailModal from '@/components/admin/AdminShopperEmailModal';
 import AdminPrelaunchManager from '@/components/admin/AdminPrelaunchManager';
+import AdminDispatchManager from '@/components/admin/AdminDispatchManager';
 import { getCategoryBySlug } from '@/lib/data/categories';
 import { matchesDepartment } from '@/lib/utils/categoryMatcher';
 import { supabase } from '@/lib/supabase/client';
@@ -2323,6 +2324,9 @@ export default function SuperAdminPage() {
           {/* ======================================================== */}
           {activeTab === 'logistics' && (
             <div className="space-y-6 animate-fadeIn">
+
+              {/* Dedicated Dispatch Fleet, Rider Onboarding, Flat Zone Rates & 1-Click Assignment */}
+              <AdminDispatchManager />
 
               {/* Logistics Header */}
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">

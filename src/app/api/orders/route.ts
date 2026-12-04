@@ -21,6 +21,9 @@ import {
   parseProductionMaxDays,
   computePackageSlaInfo,
 } from '@/lib/utils/orderSla';
+import { riderMatchesRoute } from '@/lib/config/dispatchConfig';
+import { fetchAllDispatchRiders, fetchLiveDispatchConfig } from '@/lib/config/dispatchConfigServer';
+import { getBaseUrl } from '@/lib/utils/url';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -796,6 +799,46 @@ export async function POST(request: Request) {
           }
         });
       }
+
+      // Queue instant Dispatch Rider Pool Alert if autoAssignEnabled is ON & online rider covers this route
+      try {
+        const dispatchCfg = await fetchLiveDispatchConfig();
+        if (dispatchCfg.autoAssignEnabled) {
+          const allRiders = (await fetchAllDispatchRiders()).map((e) => e.rider);
+          const onlineActiveRiders = allRiders.filter((r) => r.status === 'active' && r.isOnline);
+          if (onlineActiveRiders.length > 0) {
+            const notifiedRiderIds = new Set<string>();
+            const portalUrl = `${getBaseUrl()}/dispatch-portal`;
+            for (const pkg of Object.values(initialVendorPackages) as any[]) {
+              const matchingRider = onlineActiveRiders.find((r) =>
+                riderMatchesRoute(
+                  r,
+                  pkg.vendorCity || dispatchCfg.primaryHubCity,
+                  pkg.vendorState || dispatchCfg.primaryHubState,
+                  body.deliveryCity || body.city || '',
+                  body.deliveryState || body.state || ''
+                )
+              );
+              if (matchingRider && !notifiedRiderIds.has(matchingRider.id)) {
+                notifiedRiderIds.add(matchingRider.id);
+                if (matchingRider.phone) {
+                  emailTasks.push(async () => {
+                    try {
+                      return await sendTransactionalSms({
+                        to: matchingRider.phone,
+                        channel: 'dnd',
+                        message: `IRISI DISPATCH POOL: New paid order #${orderNumber} (${pkg.vendorCity || 'Hub'} -> ${body.deliveryCity || body.deliveryState || 'Drop-off'}). Claim run now: ${portalUrl}`,
+                      });
+                    } catch {
+                      return { success: false };
+                    }
+                  });
+                }
+              }
+            }
+          }
+        }
+      } catch {}
 
       // Execute all emails sequentially to ensure 100% reliable single-socket delivery
       if (emailTasks.length > 0) {

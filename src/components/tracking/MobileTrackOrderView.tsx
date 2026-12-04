@@ -906,7 +906,27 @@ export default function MobileTrackOrderView() {
                           <span>Dispatch Photo</span>
                         </button>
                       )}
+
+                      {pkg.rawPkg?.deliveryProofUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewProofUrl(pkg.rawPkg.deliveryProofUrl)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-500 cursor-pointer"
+                        >
+                          <Camera className="h-3 w-3" />
+                          <span>Delivery Proof</span>
+                        </button>
+                      )}
                     </div>
+
+                    {pkg.rawPkg?.checkpointNote && (
+                      <div className="px-3 py-2 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]">
+                        <span className="font-mono-luxury text-[9.5px] uppercase tracking-wider text-[var(--gold-accent)] block">
+                          Live Rider Update
+                        </span>
+                        <span>{pkg.rawPkg.checkpointNote}</span>
+                      </div>
+                    )}
 
                     {pkg.dropoffStation && pkg.deliveryMethod === 'park_pickup' && (
                       <p className="text-[11px] text-amber-500 font-light">
@@ -915,11 +935,11 @@ export default function MobileTrackOrderView() {
                     )}
 
                     {/* Driver / Rider Direct Call Bar */}
-                    {isDispatched && !isDelivered && pkg.driverPhone && (
+                    {pkg.driverPhone && !isDelivered && (
                       <div className="mt-1 px-3.5 py-2.5 rounded-2xl bg-[var(--bg-primary)] border border-[var(--gold-accent)]/30 flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <span className="text-[10px] font-mono-luxury uppercase tracking-wider text-[var(--text-muted)] block">
-                            Rider / Driver Contact
+                            {pkg.rawPkg?.driverName ? `Rider · ${pkg.rawPkg.driverName}` : 'Rider / Driver Contact'}
                           </span>
                           <span className="text-xs font-mono-luxury text-[var(--text-primary)] truncate block">
                             {pkg.driverPhone}

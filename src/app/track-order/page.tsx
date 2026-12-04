@@ -830,40 +830,59 @@ export default function TrackOrderPage() {
                     </div>
                   </div>
 
-                  {/* Courier / Driver Info (Only if this specific vendor dispatched) */}
-                  {isDispatched && !isDelivered && (pkg.driverPhone || pkg.waybillNumber) && (
+                  {/* Courier / Driver Info & Live Rider Checkpoint */}
+                  {(pkg.rawPkg?.checkpointNote || pkg.rawPkg?.driverName || pkg.rawPkg?.deliveryProofUrl || (isDispatched && !isDelivered && (pkg.driverPhone || pkg.waybillNumber))) && (
                     <div className="p-4 rounded-2xl bg-[var(--gold-subtle)]/30 border border-[var(--gold-accent)]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono-luxury">
                       <div className="flex items-center gap-3">
                         <div className="h-9 w-9 rounded-xl bg-[var(--gold-accent)]/20 text-[var(--gold-accent)] flex items-center justify-center shrink-0">
                           <Truck className="h-4 w-4" />
                         </div>
-                        <div>
+                        <div className="space-y-0.5">
                           <div className="text-[10px] uppercase font-bold text-[var(--gold-accent)]">
-                            Dispatched by {pkg.vendorName}
+                            {pkg.rawPkg?.driverName
+                              ? `Dispatch Rider: ${pkg.rawPkg.driverName}`
+                              : `Dispatched by ${resolvedBrandName}`}
                           </div>
+                          {pkg.rawPkg?.checkpointNote && (
+                            <div className="text-xs text-[var(--text-primary)] font-sans font-normal">
+                              {pkg.rawPkg.checkpointNote}
+                            </div>
+                          )}
                           {pkg.driverPhone && (
-                            <div className="font-bold text-sm text-[var(--text-primary)] mt-0.5 flex items-center gap-1.5">
+                            <div className="font-bold text-sm text-[var(--text-primary)] flex items-center gap-1.5">
                               <Phone className="h-3 w-3 text-[var(--gold-accent)]" />
                               <span>Driver: {pkg.driverPhone}</span>
                             </div>
                           )}
                           {pkg.waybillNumber && (
-                            <div className="text-[10px] text-[var(--text-secondary)] mt-0.5">
+                            <div className="text-[10px] text-[var(--text-secondary)]">
                               Waybill Code: <strong>{pkg.waybillNumber}</strong>
                             </div>
                           )}
                         </div>
                       </div>
 
-                      {pkg.driverPhone && (
-                        <a
-                          href={`tel:${pkg.driverPhone}`}
-                          className="px-4 py-2 rounded-full bg-[var(--gold-accent)] text-black font-bold uppercase text-xs hover:bg-[#d8b357] transition-all shadow-md flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-                        >
-                          <Phone className="h-3.5 w-3.5 text-black" />
-                          <span>Call Driver Directly</span>
-                        </a>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {pkg.rawPkg?.deliveryProofUrl && (
+                          <a
+                            href={pkg.rawPkg.deliveryProofUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-3.5 py-2 rounded-full border border-emerald-500/40 text-emerald-500 font-bold uppercase text-[11px] hover:bg-emerald-500/10 transition-all"
+                          >
+                            View Delivery Photo
+                          </a>
+                        )}
+                        {pkg.driverPhone && (
+                          <a
+                            href={`tel:${pkg.driverPhone}`}
+                            className="px-4 py-2 rounded-full bg-[var(--gold-accent)] text-black font-bold uppercase text-xs hover:bg-[#d8b357] transition-all shadow-md flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Phone className="h-3.5 w-3.5 text-black" />
+                            <span>Call Rider</span>
+                          </a>
+                        )}
+                      </div>
                     </div>
                   )}
 

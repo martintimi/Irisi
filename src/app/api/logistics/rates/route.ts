@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
 import { calculateLiveShippingRate, PackageShippingRequest } from '@/lib/services/logistics';
+import { fetchLiveDispatchConfig } from '@/lib/config/dispatchConfigServer';
+
+export const dynamic = 'force-dynamic';
 
 export async function POST(request: Request) {
   try {
@@ -10,15 +13,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Packages array is required' }, { status: 400 });
     }
 
+    const zoneConfig = await fetchLiveDispatchConfig();
     const results: Record<string, any> = {};
 
     for (const pkg of packages) {
-      const rate = await calculateLiveShippingRate(pkg);
+      const rate = await calculateLiveShippingRate(pkg, zoneConfig);
       results[pkg.vendorId] = rate;
     }
 
     return NextResponse.json({
       success: true,
+      zoneConfig,
       rates: results
     });
   } catch (error: any) {

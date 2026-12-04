@@ -17,6 +17,7 @@ export function middleware(request: NextRequest) {
     pathname.startsWith('/api') ||
     pathname.startsWith('/admin') ||
     pathname.startsWith('/vendor-portal') ||
+    pathname.startsWith('/dispatch-portal') ||
     pathname.startsWith('/images') ||
     pathname.startsWith('/favicon') ||
     pathname.startsWith('/icon') ||

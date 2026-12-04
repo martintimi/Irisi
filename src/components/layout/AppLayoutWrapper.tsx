@@ -92,6 +92,7 @@ export default function AppLayoutWrapper({ children }: { children: React.ReactNo
   const isStandalonePage =
     pathname.startsWith('/auth') ||
     pathname.startsWith('/vendor') ||
+    pathname.startsWith('/dispatch-portal') ||
     pathname.startsWith('/admin') ||
     pathname === '/coming-soon';
 
