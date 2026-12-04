@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useStore } from '@/lib/store/useStore';
 import { calculateFitMatch } from '@/lib/utils/sizingEngine';
@@ -14,9 +14,14 @@ import Image from 'next/image';
 import Link from 'next/link';
 import ProductQuickLookModal from '@/components/shop/ProductQuickLookModal';
 import MobileBrandView from '@/components/brand/MobileBrandView';
+import MobileStoryViewer from '@/components/mobile/MobileStoryViewer';
+import MobileQuickBuyDrawer from '@/components/mobile/MobileQuickBuyDrawer';
 import LuxuryLoader from '@/components/common/LuxuryLoader';
 import PlusVerifiedBadge from '@/components/common/PlusVerifiedBadge';
-import { isBoutiqueVendor } from '@/types';
+import { isBoutiqueVendor, VendorStory } from '@/types';
+import { getCachedStories, prefetchStories } from '@/lib/cache/storiesCache';
+
+const VIEWED_STORIES_KEY = 'irisi_viewed_story_ids';
 
 // Vector App Logos
 const InstagramLogo = () => (
@@ -60,6 +65,7 @@ export default function BrandStorefrontPage() {
   const [errorMsg, setErrorMsg] = useState('');
 
   const [quickLookProduct, setQuickLookProduct] = useState<any>(null);
+  const [mobileStoryProduct, setMobileStoryProduct] = useState<any>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [vendorReviews, setVendorReviews] = useState<{ averageRating: number; count: number; reviews: any[] }>({
@@ -67,6 +73,81 @@ export default function BrandStorefrontPage() {
     count: 0,
     reviews: []
   });
+
+  // Live 24h Brand Stories (clickable avatar ring on both Mobile & Desktop storefronts)
+  const [allStories, setAllStories] = useState<VendorStory[]>(() => getCachedStories() || []);
+  const [storyViewerOpen, setStoryViewerOpen] = useState(false);
+  const [viewedStoryIds, setViewedStoryIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(VIEWED_STORIES_KEY);
+      if (saved) setViewedStoryIds(JSON.parse(saved));
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    prefetchStories(true)
+      .then((stories) => {
+        if (active && Array.isArray(stories)) setAllStories(stories);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const markStoryViewed = useCallback((storyId: string) => {
+    if (!storyId) return;
+    setViewedStoryIds((prev) => {
+      if (prev[storyId]) return prev;
+      const next = { ...prev, [storyId]: true };
+      const keys = Object.keys(next);
+      if (keys.length > 250) {
+        keys.slice(0, keys.length - 200).forEach((k) => delete next[k]);
+      }
+      try {
+        localStorage.setItem(VIEWED_STORIES_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const brandStories = useMemo(() => {
+    if (!vendor || allStories.length === 0) return [];
+    const targetIds = new Set(
+      [
+        vendor.id,
+        vendor.slug,
+        rawSlug,
+        (vendor.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+        (vendor.name || '').toLowerCase().replace(/[^a-z0-9]/g, ''),
+      ]
+        .filter(Boolean)
+        .map((s) => String(s).toLowerCase().trim())
+    );
+
+    return allStories
+      .filter((st) => {
+        if (!st?.mediaUrl) return false;
+        const candidates = [
+          st.vendorId,
+          st.vendorSlug,
+          (st.vendorName || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+          (st.vendorName || '').toLowerCase().replace(/[^a-z0-9]/g, ''),
+        ]
+          .filter(Boolean)
+          .map((s) => String(s).toLowerCase().trim());
+        return candidates.some((c) => targetIds.has(c));
+      })
+      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  }, [allStories, vendor, rawSlug]);
+
+  const hasUnseenStories = useMemo(
+    () => brandStories.some((s) => !viewedStoryIds[s.id]),
+    [brandStories, viewedStoryIds]
+  );
 
   // Fetch live Brand & Products by Slug on mount
   useEffect(() => {
@@ -202,6 +283,9 @@ export default function BrandStorefrontPage() {
           brandSlug={rawSlug}
           vendorProducts={products}
           vendorProfile={vendor}
+          activeStoriesCount={brandStories.length}
+          hasUnseenStories={hasUnseenStories}
+          onOpenStories={() => setStoryViewerOpen(true)}
         />
       </div>
 
@@ -246,19 +330,55 @@ export default function BrandStorefrontPage() {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           
           <div className="flex items-center gap-4">
-            <div className="h-16 w-24 sm:h-20 sm:w-32 rounded-2xl bg-black border border-[var(--border-subtle)] text-[var(--gold-accent)] font-editorial font-bold text-2xl sm:text-3xl flex items-center justify-center shrink-0 shadow-lg relative overflow-hidden p-1.5">
-              {vendor.logoUrl || vendor.logo ? (
-                <Image
-                  src={vendor.logoUrl || vendor.logo}
-                  alt={vendor.name}
-                  fill
-                  unoptimized
-                  className="object-contain"
-                />
-              ) : (
-                <span>{vendor.name ? vendor.name.charAt(0).toUpperCase() : 'V'}</span>
-              )}
-            </div>
+            {brandStories.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setStoryViewerOpen(true)}
+                title={`Watch ${vendor.name} stories (${brandStories.length})`}
+                className={`relative shrink-0 rounded-2xl p-[3px] shadow-lg hover:scale-[1.03] active:scale-95 transition-transform cursor-pointer ${
+                  hasUnseenStories
+                    ? 'bg-gradient-to-tr from-[#d4af37] via-[#f5e1a4] to-[#b8860b]'
+                    : 'bg-white/20'
+                }`}
+              >
+                <div className="h-16 w-24 sm:h-20 sm:w-32 rounded-[13px] bg-black text-[var(--gold-accent)] font-editorial font-normal text-2xl sm:text-3xl flex items-center justify-center relative overflow-hidden p-1.5">
+                  {vendor.logoUrl || vendor.logo ? (
+                    <Image
+                      src={vendor.logoUrl || vendor.logo}
+                      alt={vendor.name}
+                      fill
+                      unoptimized
+                      className="object-contain"
+                    />
+                  ) : (
+                    <span>{vendor.name ? vendor.name.charAt(0).toUpperCase() : 'V'}</span>
+                  )}
+                </div>
+                <span
+                  className={`absolute -bottom-2.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full text-[9px] font-mono-luxury uppercase tracking-wider whitespace-nowrap shadow-md ${
+                    hasUnseenStories
+                      ? 'bg-[var(--gold-accent)] text-black font-bold'
+                      : 'bg-zinc-900 text-zinc-200 border border-white/15'
+                  }`}
+                >
+                  {hasUnseenStories ? `Live Story · ${brandStories.length}` : 'Watch Again'}
+                </span>
+              </button>
+            ) : (
+              <div className="h-16 w-24 sm:h-20 sm:w-32 rounded-2xl bg-black border border-[var(--border-subtle)] text-[var(--gold-accent)] font-editorial font-normal text-2xl sm:text-3xl flex items-center justify-center shrink-0 shadow-lg relative overflow-hidden p-1.5">
+                {vendor.logoUrl || vendor.logo ? (
+                  <Image
+                    src={vendor.logoUrl || vendor.logo}
+                    alt={vendor.name}
+                    fill
+                    unoptimized
+                    className="object-contain"
+                  />
+                ) : (
+                  <span>{vendor.name ? vendor.name.charAt(0).toUpperCase() : 'V'}</span>
+                )}
+              </div>
+            )}
             
             <div className="space-y-2">
               <div className="flex items-center gap-2.5 flex-wrap">
@@ -628,6 +748,33 @@ export default function BrandStorefrontPage() {
       )}
 
       </div>
+
+      {/* Brand Storefront Live Story Viewer (works seamlessly on Mobile & Desktop) */}
+      {storyViewerOpen && brandStories.length > 0 && (
+        <MobileStoryViewer
+          stories={brandStories}
+          initialIndex={0}
+          onClose={() => setStoryViewerOpen(false)}
+          onStoryViewed={markStoryViewed}
+          onShopLook={(product) => {
+            setStoryViewerOpen(false);
+            if (!product) return;
+            if (typeof window !== 'undefined' && window.innerWidth < 768) {
+              setMobileStoryProduct(product);
+            } else {
+              setQuickLookProduct(product);
+            }
+          }}
+        />
+      )}
+
+      {/* Mobile Quick Buy Drawer when tapping "Shop This Piece" inside a Brand Story */}
+      {mobileStoryProduct && (
+        <MobileQuickBuyDrawer
+          product={mobileStoryProduct}
+          onClose={() => setMobileStoryProduct(null)}
+        />
+      )}
     </>
   );
 }

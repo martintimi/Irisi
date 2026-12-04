@@ -147,6 +147,7 @@ export default function SuperAdminPage() {
     plusMonthlyPriceNgn: number;
     freeTierProductLimit: number;
     requirePlusForStorefront: boolean;
+    autoReleaseEscrow48h: boolean;
   }>({
     commissionPercent: 0,
     isEnabled: false,
@@ -156,6 +157,7 @@ export default function SuperAdminPage() {
     plusMonthlyPriceNgn: 5000,
     freeTierProductLimit: 12,
     requirePlusForStorefront: false,
+    autoReleaseEscrow48h: false,
   });
   const [commissionInput, setCommissionInput] = useState<string>('8');
   const [plusCommissionInput, setPlusCommissionInput] = useState<string>('5');
@@ -163,6 +165,9 @@ export default function SuperAdminPage() {
   const [freeProductLimitInput, setFreeProductLimitInput] = useState<string>('12');
   const [freeLaunchModeInput, setFreeLaunchModeInput] = useState<boolean>(true);
   const [requirePlusStorefrontInput, setRequirePlusStorefrontInput] = useState<boolean>(false);
+  const [autoRelease48hInput, setAutoRelease48hInput] = useState<boolean>(false);
+  const [eligibleAutoReleaseCount, setEligibleAutoReleaseCount] = useState<number>(0);
+  const [isRunningAutoRelease, setIsRunningAutoRelease] = useState<boolean>(false);
   const [commissionEnabledInput, setCommissionEnabledInput] = useState<boolean>(false);
   const [isSavingCommission, setIsSavingCommission] = useState<boolean>(false);
 
@@ -183,6 +188,7 @@ export default function SuperAdminPage() {
             plusMonthlyPriceNgn: Number(cfg.plusMonthlyPriceNgn ?? 5000),
             freeTierProductLimit: Number(cfg.freeTierProductLimit ?? 12),
             requirePlusForStorefront: Boolean(cfg.requirePlusForStorefront),
+            autoReleaseEscrow48h: Boolean(cfg.autoReleaseEscrow48h),
           });
           setCommissionInput(String(cfg.freeTierCommissionPercent ?? 8));
           setPlusCommissionInput(String(cfg.plusTierCommissionPercent ?? 5));
@@ -190,10 +196,21 @@ export default function SuperAdminPage() {
           setFreeProductLimitInput(String(cfg.freeTierProductLimit ?? 12));
           setFreeLaunchModeInput(freeLaunch);
           setRequirePlusStorefrontInput(Boolean(cfg.requirePlusForStorefront));
+          setAutoRelease48hInput(Boolean(cfg.autoReleaseEscrow48h));
           setCommissionEnabledInput(!freeLaunch);
         }
       })
       .catch((err) => console.error('Error fetching commission config:', err));
+
+    // Preview how many delivered packages are past 48h and ready for escrow auto-release
+    fetch('/api/cron/escrow-auto-release?dryRun=1', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data?.success && typeof data.eligibleCount === 'number') {
+          setEligibleAutoReleaseCount(data.eligibleCount);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   // Live Orders Data from DB
@@ -3443,6 +3460,7 @@ export default function SuperAdminPage() {
                             plusMonthlyPriceNgn: Number(plusPriceInput || 0),
                             freeTierProductLimit: Number(freeProductLimitInput || 12),
                             requirePlusForStorefront: requirePlusStorefrontInput,
+                            autoReleaseEscrow48h: autoRelease48hInput,
                           }),
                         });
                         const data = await res.json();
@@ -3457,6 +3475,7 @@ export default function SuperAdminPage() {
                             plusMonthlyPriceNgn: Number(cfg.plusMonthlyPriceNgn ?? 5000),
                             freeTierProductLimit: Number(cfg.freeTierProductLimit ?? 12),
                             requirePlusForStorefront: Boolean(cfg.requirePlusForStorefront),
+                            autoReleaseEscrow48h: Boolean(cfg.autoReleaseEscrow48h),
                           });
                           setActionSuccessMsg(data.message || (next ? 'Free Launch Trial turned ON globally.' : 'Free Launch Trial turned OFF — Billing is now LIVE!'));
                           setTimeout(() => setActionSuccessMsg(''), 4500);
@@ -3568,6 +3587,7 @@ export default function SuperAdminPage() {
                             plusMonthlyPriceNgn: Number(plusPriceInput || 0),
                             freeTierProductLimit: Number(freeProductLimitInput || 12),
                             requirePlusForStorefront: requirePlusStorefrontInput,
+                            autoReleaseEscrow48h: autoRelease48hInput,
                           }),
                         });
                         const data = await res.json();
@@ -3582,6 +3602,7 @@ export default function SuperAdminPage() {
                             plusMonthlyPriceNgn: Number(cfg.plusMonthlyPriceNgn ?? 5000),
                             freeTierProductLimit: Number(cfg.freeTierProductLimit ?? 12),
                             requirePlusForStorefront: Boolean(cfg.requirePlusForStorefront),
+                            autoReleaseEscrow48h: Boolean(cfg.autoReleaseEscrow48h),
                           });
                           confetti({ particleCount: 35, spread: 60, origin: { y: 0.7 } });
                           setActionSuccessMsg(data.message || 'Platform billing settings updated!');
@@ -3601,6 +3622,114 @@ export default function SuperAdminPage() {
                     {isSavingCommission ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
                     <span>Save Billing Rules</span>
                   </button>
+                </div>
+
+                {/* 48-Hour Post-Delivery Escrow Auto-Release Automation Controls */}
+                <div className="pt-4 border-t border-[var(--border-subtle)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Clock className="h-4 w-4 text-[var(--gold-accent)]" />
+                      <span className="text-xs font-mono-luxury uppercase tracking-wider text-[var(--text-primary)] font-bold">
+                        48-Hour Escrow Auto-Release Engine
+                      </span>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono-luxury border ${
+                          eligibleAutoReleaseCount > 0
+                            ? 'bg-amber-500/15 text-amber-500 border-amber-500/30'
+                            : 'bg-[var(--bg-secondary)] text-[var(--text-muted)] border-[var(--border-subtle)]'
+                        }`}
+                      >
+                        {eligibleAutoReleaseCount} ready past 48h
+                      </span>
+                    </div>
+                    <p className="text-[11px] font-mono-luxury text-[var(--text-secondary)] max-w-2xl">
+                      {autoRelease48hInput
+                        ? 'Daily cron is ON — delivered packages with no open dispute auto-release to vendors 48 hours after delivery.'
+                        : 'Daily cron is OFF (Manual Launch Mode) — buyers can approve anytime, or trigger a manual 48h sweep below whenever ready.'}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isSavingCommission}
+                      onClick={async () => {
+                        const next = !autoRelease48hInput;
+                        setAutoRelease48hInput(next);
+                        try {
+                          setIsSavingCommission(true);
+                          const res = await fetch('/api/admin/commission', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ autoReleaseEscrow48h: next }),
+                          });
+                          const data = await res.json();
+                          if (res.ok && data.success && data.config) {
+                            setCommissionConfig((prev) => ({
+                              ...prev,
+                              autoReleaseEscrow48h: Boolean(data.config.autoReleaseEscrow48h),
+                            }));
+                            setActionSuccessMsg(
+                              next
+                                ? '48h Escrow Auto-Release turned ON (daily automated cron active).'
+                                : '48h Escrow Auto-Release turned OFF (manual Admin release mode).'
+                            );
+                            setTimeout(() => setActionSuccessMsg(''), 4500);
+                          } else {
+                            setAutoRelease48hInput(!next);
+                          }
+                        } catch {
+                          setAutoRelease48hInput(!next);
+                        } finally {
+                          setIsSavingCommission(false);
+                        }
+                      }}
+                      className={`px-4 py-2 rounded-full text-xs font-mono-luxury uppercase tracking-wider border transition-all cursor-pointer disabled:opacity-60 ${
+                        autoRelease48hInput
+                          ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/40'
+                          : 'bg-[var(--bg-secondary)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                      }`}
+                    >
+                      {autoRelease48hInput ? 'Auto-Release Cron: ON' : 'Auto-Release Cron: OFF'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isRunningAutoRelease}
+                      onClick={async () => {
+                        try {
+                          setIsRunningAutoRelease(true);
+                          const res = await fetch('/api/cron/escrow-auto-release', {
+                            method: 'POST',
+                            headers: {
+                              'Content-Type': 'application/json',
+                              'x-admin-trigger': 'true',
+                            },
+                            body: JSON.stringify({ forceRun: true }),
+                          });
+                          const data = await res.json();
+                          if (res.ok && data.success) {
+                            setEligibleAutoReleaseCount(0);
+                            setActionSuccessMsg(data.message || '48h escrow sweep complete.');
+                            setTimeout(() => setActionSuccessMsg(''), 5000);
+                            if (data.releasedCount > 0) {
+                              confetti({ particleCount: 40, spread: 60, origin: { y: 0.7 } });
+                            }
+                          } else {
+                            alert(data?.error || 'Could not run 48h escrow sweep.');
+                          }
+                        } catch {
+                          alert('Network error running 48h escrow sweep.');
+                        } finally {
+                          setIsRunningAutoRelease(false);
+                        }
+                      }}
+                      className="px-4 py-2 rounded-full border border-[var(--gold-accent)]/50 text-[var(--gold-accent)] hover:bg-[var(--gold-subtle)] text-xs font-mono-luxury uppercase tracking-wider transition-all cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                    >
+                      {isRunningAutoRelease ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                      <span>Run 48h Sweep Now</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 

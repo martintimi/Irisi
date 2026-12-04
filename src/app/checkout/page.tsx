@@ -16,6 +16,7 @@ import MobileCheckoutView from '@/components/checkout/MobileCheckoutView';
 import { NIGERIAN_STATES, getCitiesForState } from '@/lib/data/nigeriaLocations';
 import { estimateItemWeightKg, getMotorParksForState } from '@/lib/services/logistics';
 import { useBodyScrollLock } from '@/lib/utils/useBodyScrollLock';
+import { sanitizeFitNotes } from '@/lib/utils/orderSla';
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -56,6 +57,17 @@ export default function CheckoutPage() {
     city: bodyProfile.city || initialCities[0] || 'Ikeja',
     notes: '',
   });
+
+  // Optional 3 Quick Fit Notes for Made-to-Order pieces (Height, Top Length, Trouser Length)
+  const [fitNotes, setFitNotes] = useState({
+    height: '',
+    topLength: '',
+    trouserLength: '',
+  });
+  const hasMadeToOrderItems = useMemo(
+    () => cart.some((item) => item.product?.fulfillmentType === 'made_to_order'),
+    [cart]
+  );
 
   // Fetch fresh products and reconcile cart items from DB on mount
   useEffect(() => {
@@ -496,6 +508,7 @@ export default function CheckoutPage() {
         };
       });
 
+      const cleanedFitNotes = sanitizeFitNotes(fitNotes);
       const orderPayload: any = {
         orderNumber: orderNum,
         customerName: formData.name,
@@ -512,7 +525,9 @@ export default function CheckoutPage() {
           shoulderCm: 0,
           waistCm: 0,
           inseamCm: 0,
+          ...(cleanedFitNotes ? { fitNotes: cleanedFitNotes } : {}),
         },
+        ...(cleanedFitNotes ? { fitNotes: cleanedFitNotes } : {}),
         items: cart.map(item => ({
           productId: item.product.id,
           productName: item.product.name,
@@ -526,6 +541,9 @@ export default function CheckoutPage() {
           colorHex: item.selectedColor?.hex || '#111111',
           imageUrl: item.selectedColor?.imageUrl || item.product.imageUrl,
           category: item.product.category,
+          fulfillmentType: item.product.fulfillmentType || 'ready_to_ship',
+          productionDays: item.product.productionLeadTime || item.product.dispatchDays || '',
+          productionLeadTime: item.product.productionLeadTime || '',
         })),
         vendorPackages: vendorPackagesPayload,
         paymentRef,
@@ -926,6 +944,60 @@ export default function CheckoutPage() {
                       placeholder="e.g. Opposite First Bank, call on arrival"
                       className="w-full px-3.5 py-3 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:border-[var(--gold-accent)] focus:outline-none"
                     />
+                  </div>
+                </div>
+              )}
+
+              {/* Optional 3 Quick Fit Notes for Made-to-Order Pieces */}
+              {hasMadeToOrderItems && (
+                <div className="p-4 rounded-2xl bg-[var(--gold-subtle)]/25 border border-[var(--gold-accent)]/30 space-y-3 animate-fadeIn">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-[11px] font-mono-luxury uppercase tracking-wider text-[var(--gold-accent)] font-bold block">
+                        Quick Fit Notes · Made-to-Order (Optional)
+                      </span>
+                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                        Leave blank to use your selected standard size, or add up to 3 quick length references for your tailor.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-mono-luxury uppercase text-[var(--text-muted)] mb-1">
+                        Height (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={fitNotes.height}
+                        onChange={(e) => setFitNotes((prev) => ({ ...prev, height: e.target.value }))}
+                        placeholder="e.g. 5'10 / 178cm"
+                        className="w-full px-3 py-2.5 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:border-[var(--gold-accent)] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-mono-luxury uppercase text-[var(--text-muted)] mb-1">
+                        Top Length (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={fitNotes.topLength}
+                        onChange={(e) => setFitNotes((prev) => ({ ...prev, topLength: e.target.value }))}
+                        placeholder="e.g. 31 in"
+                        className="w-full px-3 py-2.5 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:border-[var(--gold-accent)] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-mono-luxury uppercase text-[var(--text-muted)] mb-1">
+                        Trouser Length (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={fitNotes.trouserLength}
+                        onChange={(e) => setFitNotes((prev) => ({ ...prev, trouserLength: e.target.value }))}
+                        placeholder="e.g. 42 in"
+                        className="w-full px-3 py-2.5 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:border-[var(--gold-accent)] focus:outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
               )}

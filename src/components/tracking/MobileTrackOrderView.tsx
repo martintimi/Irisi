@@ -6,7 +6,7 @@ import { useStore } from '@/lib/store/useStore';
 import {
   Search, ShieldCheck, CheckCircle2, Truck, Phone,
   ArrowLeft, RefreshCw, AlertCircle, Loader2, Star,
-  Package, Copy, Check, X, MapPin, Camera, Flag, ExternalLink
+  Package, Copy, Check, X, MapPin, Camera, Flag, ExternalLink, Clock
 } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -14,6 +14,7 @@ import confetti from 'canvas-confetti';
 import { supabase } from '@/lib/supabase/client';
 import OrderStatusAnimation from '@/components/vendor/OrderStatusAnimation';
 import LuxuryLoader from '@/components/common/LuxuryLoader';
+import { computePackageSlaInfo, computeEscrowInspectionWindow, hasAnyFitNotes } from '@/lib/utils/orderSla';
 
 interface VendorMeta {
   id: string;
@@ -51,6 +52,8 @@ export default function MobileTrackOrderView() {
   const [isSearching, setIsSearching] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [releasingPackageId, setReleasingPackageId] = useState<string | null>(null);
+  const [slaActionLoading, setSlaActionLoading] = useState<string | null>(null);
+  const [confirmCancelVendorId, setConfirmCancelVendorId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState('');
   const [copiedWaybill, setCopiedWaybill] = useState<string | null>(null);
   const [previewProofUrl, setPreviewProofUrl] = useState<string | null>(null);
@@ -226,6 +229,7 @@ export default function MobileTrackOrderView() {
         preDispatchProofUrl: string;
         lastUpdated: string;
         subtotal: number;
+        rawPkg: any;
       }
     >();
 
@@ -300,6 +304,7 @@ export default function MobileTrackOrderView() {
           preDispatchProofUrl: pkgInfo?.preDispatchProofUrl || '',
           lastUpdated: pkgInfo?.lastUpdated || '',
           subtotal: 0,
+          rawPkg: pkgInfo || {},
         });
       }
 
@@ -358,10 +363,12 @@ export default function MobileTrackOrderView() {
           vendorId,
           status: 'delivered',
           trackingStage: 4,
+          confirmByBuyer: true,
         }),
       });
 
       if (res.ok) {
+        const nowIso = new Date().toISOString();
         setSearchedOrder((prev: any) => {
           if (!prev) return prev;
           const updatedPackages = { ...(prev.vendorPackages || {}) };
@@ -369,6 +376,9 @@ export default function MobileTrackOrderView() {
             ...(updatedPackages[vendorId] || {}),
             status: 'delivered',
             trackingStage: 4,
+            escrowStatus: 'released',
+            escrowReleasedAt: nowIso,
+            escrowReleasedBy: 'buyer_approved',
           };
           return { ...prev, vendorPackages: updatedPackages };
         });
@@ -394,6 +404,70 @@ export default function MobileTrackOrderView() {
       console.error('Error confirming package receipt:', e);
     } finally {
       setReleasingPackageId(null);
+    }
+  };
+
+  const handleExtendSla48h = async (vendorId: string, vendorName: string) => {
+    if (!searchedOrder) return;
+    setSlaActionLoading(`${vendorId}:extend`);
+    try {
+      const resolvedOrderNo = searchedOrder.order_number || searchedOrder.orderNumber;
+      const res = await fetch('/api/orders', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderNumber: resolvedOrderNo,
+          orderId: searchedOrder.id,
+          vendorId,
+          action: 'sla_extend_48h',
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setToastMessage(`Extended ${vendorName}'s dispatch window by 48h. Brand notified.`);
+        setConfirmCancelVendorId(null);
+        await fetchOrderFromDb(resolvedOrderNo);
+      } else {
+        setToastMessage(data.error || 'Could not extend dispatch window.');
+      }
+      setTimeout(() => setToastMessage(''), 5000);
+    } catch {
+      setToastMessage('Network error extending dispatch window.');
+      setTimeout(() => setToastMessage(''), 4200);
+    } finally {
+      setSlaActionLoading(null);
+    }
+  };
+
+  const handleCancelSlaRefund = async (vendorId: string, vendorName: string) => {
+    if (!searchedOrder) return;
+    setSlaActionLoading(`${vendorId}:cancel`);
+    try {
+      const resolvedOrderNo = searchedOrder.order_number || searchedOrder.orderNumber;
+      const res = await fetch('/api/orders', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderNumber: resolvedOrderNo,
+          orderId: searchedOrder.id,
+          vendorId,
+          action: 'sla_cancel_refund',
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setToastMessage(`${vendorName} package cancelled for 100% escrow refund.`);
+        setConfirmCancelVendorId(null);
+        await fetchOrderFromDb(resolvedOrderNo);
+      } else {
+        setToastMessage(data.error || 'Could not cancel package.');
+      }
+      setTimeout(() => setToastMessage(''), 5500);
+    } catch {
+      setToastMessage('Network error cancelling package.');
+      setTimeout(() => setToastMessage(''), 4200);
+    } finally {
+      setSlaActionLoading(null);
     }
   };
 
@@ -698,6 +772,8 @@ export default function MobileTrackOrderView() {
               const isRated = ratedVendors[pkg.vendorId];
               const isDispatched = pkg.packageStage >= 3;
               const isDelivered = pkg.packageStage >= 4;
+              const slaInfo = computePackageSlaInfo(pkg.rawPkg, searchedOrder.createdAt || searchedOrder.created_at, pkg.items);
+              const escrowWindow = computeEscrowInspectionWindow(pkg.rawPkg, searchedOrder);
               const meta = vendorDirectory[pkg.vendorId] || vendorDirectory[pkg.vendorId.toLowerCase()];
               const resolvedName = meta?.brandName || pkg.vendorName;
               const initial = resolvedName.trim().charAt(0).toUpperCase() || 'B';
@@ -888,37 +964,101 @@ export default function MobileTrackOrderView() {
                     ))}
                   </div>
 
-                  {/* Footer Actions: Confirm Receipt / Report Issue / Rate Brand */}
+                  {/* Footer Actions: Confirm Receipt / Report Issue / SLA Protection / Rate Brand */}
                   <div className="px-4 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-primary)]/40 space-y-2.5">
-                    {isDelivered ? (
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-xs text-emerald-500">
-                          <CheckCircle2 className="h-4 w-4 shrink-0" />
-                          <span>Delivered · Escrow Released</span>
+                    {hasAnyFitNotes(searchedOrder.fitNotes) && (
+                      <div className="px-3 py-2 rounded-xl bg-[var(--gold-subtle)]/20 border border-[var(--gold-accent)]/25 text-[10.5px] font-mono-luxury text-[var(--text-secondary)] flex flex-wrap gap-2">
+                        <span className="text-[var(--gold-accent)] uppercase">Fit Notes:</span>
+                        {searchedOrder.fitNotes?.height && <span>H: {searchedOrder.fitNotes.height}</span>}
+                        {searchedOrder.fitNotes?.topLength && <span>Top: {searchedOrder.fitNotes.topLength}</span>}
+                        {searchedOrder.fitNotes?.trouserLength && <span>Trouser: {searchedOrder.fitNotes.trouserLength}</span>}
+                      </div>
+                    )}
+
+                    {slaInfo.isCancelled ? (
+                      <div className="px-3.5 py-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-400 flex items-center gap-2">
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                        <span>Cancelled (Missed SLA) · 100% Escrow Refund Queued</span>
+                      </div>
+                    ) : isDelivered ? (
+                      escrowWindow.isDisputed ? (
+                        <div className="flex items-center gap-1.5 text-xs text-rose-400">
+                          <AlertCircle className="h-4 w-4 shrink-0" />
+                          <span>Escrow Frozen · Dispute Under Review</span>
                         </div>
-                        {!isRated ? (
+                      ) : escrowWindow.isReleased ? (
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-xs text-emerald-500">
+                            <CheckCircle2 className="h-4 w-4 shrink-0" />
+                            <span>
+                              {escrowWindow.releasedBy === 'auto_48h_cron'
+                                ? 'Delivered · Auto-Released (48h)'
+                                : 'Delivered · Escrow Released'}
+                            </span>
+                          </div>
+                          {!isRated ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const firstItem = pkg.items[0] || {};
+                                setActiveReviewVendor({
+                                  vendorId: pkg.vendorId,
+                                  vendorName: resolvedName,
+                                  productId: firstItem.productId || firstItem.id || '',
+                                  productName: firstItem.productName || firstItem.name || 'Piece',
+                                });
+                              }}
+                              className="h-9 px-4 rounded-full bg-[var(--text-primary)] text-[var(--bg-primary)] text-[10.5px] font-mono-luxury uppercase tracking-wider inline-flex items-center gap-1.5 shrink-0 active:scale-95 cursor-pointer"
+                            >
+                              <Star className="h-3 w-3 text-[var(--gold-accent)] fill-[var(--gold-accent)]" />
+                              <span>Rate Fit</span>
+                            </button>
+                          ) : (
+                            <span className="text-[10.5px] font-mono-luxury text-[var(--text-muted)]">
+                              Reviewed ✓
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <div className="px-3 py-2 rounded-2xl bg-[var(--gold-subtle)]/25 border border-[var(--gold-accent)]/30 flex items-center gap-2 text-[11px] font-mono-luxury text-[var(--gold-accent)]">
+                            <Clock className="h-3.5 w-3.5 shrink-0" />
+                            <span>48h Inspection · {escrowWindow.humanRemaining}</span>
+                          </div>
                           <button
                             type="button"
-                            onClick={() => {
-                              const firstItem = pkg.items[0] || {};
-                              setActiveReviewVendor({
+                            onClick={() =>
+                              handleConfirmReceivedPackage(pkg.vendorId, resolvedName)
+                            }
+                            disabled={releasingPackageId === pkg.vendorId}
+                            className="w-full h-11 rounded-full bg-[var(--text-primary)] text-[var(--bg-primary)] text-[11px] font-mono-luxury uppercase tracking-[0.12em] flex items-center justify-center gap-2 active:scale-[0.99] transition-all cursor-pointer disabled:opacity-50"
+                          >
+                            {releasingPackageId === pkg.vendorId ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                            )}
+                            <span>
+                              {releasingPackageId === pkg.vendorId
+                                ? 'Releasing...'
+                                : 'Approve & Release Escrow Now'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDisputeVendor({
                                 vendorId: pkg.vendorId,
                                 vendorName: resolvedName,
-                                productId: firstItem.productId || firstItem.id || '',
-                                productName: firstItem.productName || firstItem.name || 'Piece',
-                              });
-                            }}
-                            className="h-9 px-4 rounded-full bg-[var(--text-primary)] text-[var(--bg-primary)] text-[10.5px] font-mono-luxury uppercase tracking-wider inline-flex items-center gap-1.5 shrink-0 active:scale-95 cursor-pointer"
+                              })
+                            }
+                            className="w-full h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10.5px] font-mono-luxury text-[var(--text-secondary)] hover:text-rose-500 flex items-center justify-center gap-1.5 cursor-pointer"
                           >
-                            <Star className="h-3 w-3 text-[var(--gold-accent)] fill-[var(--gold-accent)]" />
-                            <span>Rate Fit</span>
+                            <Flag className="h-3 w-3" />
+                            <span>Report an Issue (Freeze Escrow)</span>
                           </button>
-                        ) : (
-                          <span className="text-[10.5px] font-mono-luxury text-[var(--text-muted)]">
-                            Reviewed ✓
-                          </span>
-                        )}
-                      </div>
+                        </div>
+                      )
                     ) : isDispatched ? (
                       <div className="space-y-2">
                         <button
@@ -958,15 +1098,61 @@ export default function MobileTrackOrderView() {
                         )}
                       </div>
                     ) : (
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] font-light">
-                        <span>
-                          {pkg.packageStage === 2
-                            ? 'Boxed & awaiting courier dispatch.'
-                            : 'Order received — brand is preparing your pieces.'}
-                        </span>
-                        <span className="text-[10px] font-mono-luxury text-[var(--gold-accent)] shrink-0">
-                          100% Protected
-                        </span>
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-light">
+                          <span className="text-[var(--text-muted)]">
+                            {pkg.packageStage === 2
+                              ? 'Boxed & awaiting courier dispatch.'
+                              : slaInfo.isMadeToOrder
+                              ? `Handcrafted to order (${slaInfo.productionDaysLabel})`
+                              : 'Order received — brand is preparing your pieces.'}
+                          </span>
+                          <span
+                            className={`text-[10px] font-mono-luxury shrink-0 ${
+                              slaInfo.isOverdue ? 'text-rose-400 font-bold' : 'text-[var(--gold-accent)]'
+                            }`}
+                          >
+                            {slaInfo.humanRemaining}
+                          </span>
+                        </div>
+
+                        {slaInfo.isOverdue && (
+                          <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 space-y-2.5">
+                            <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                              Dispatch deadline passed without shipment proof. Choose how you want to proceed:
+                            </p>
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                disabled={Boolean(slaActionLoading)}
+                                onClick={() => handleExtendSla48h(pkg.vendorId, resolvedName)}
+                                className="h-9 px-3 rounded-full border border-[var(--gold-accent)]/50 text-[var(--gold-accent)] text-[10px] font-mono-luxury uppercase cursor-pointer disabled:opacity-50"
+                              >
+                                {slaActionLoading === `${pkg.vendorId}:extend` ? 'Extending...' : 'Extend 48h'}
+                              </button>
+
+                              {confirmCancelVendorId === pkg.vendorId ? (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(slaActionLoading)}
+                                  onClick={() => handleCancelSlaRefund(pkg.vendorId, resolvedName)}
+                                  className="h-9 px-3 rounded-full bg-rose-500 text-white text-[10px] font-mono-luxury uppercase cursor-pointer disabled:opacity-50"
+                                >
+                                  {slaActionLoading === `${pkg.vendorId}:cancel` ? 'Cancelling...' : 'Confirm Refund'}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(slaActionLoading)}
+                                  onClick={() => setConfirmCancelVendorId(pkg.vendorId)}
+                                  className="h-9 px-3 rounded-full bg-rose-500/15 border border-rose-500/40 text-rose-400 text-[10px] font-mono-luxury uppercase cursor-pointer disabled:opacity-50"
+                                >
+                                  100% Refund
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

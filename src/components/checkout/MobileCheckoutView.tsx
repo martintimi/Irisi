@@ -14,6 +14,7 @@ import confetti from 'canvas-confetti';
 
 import { NIGERIAN_STATES, getCitiesForState } from '@/lib/data/nigeriaLocations';
 import { estimateItemWeightKg, getMotorParksForState } from '@/lib/services/logistics';
+import { sanitizeFitNotes } from '@/lib/utils/orderSla';
 
 export default function MobileCheckoutView() {
   const router = useRouter();
@@ -50,6 +51,17 @@ export default function MobileCheckoutView() {
     city: bodyProfile.city || initialCities[0] || 'Ikeja',
     notes: '',
   });
+
+  // Optional 3 Quick Fit Notes for Made-to-Order pieces
+  const [fitNotes, setFitNotes] = useState({
+    height: '',
+    topLength: '',
+    trouserLength: '',
+  });
+  const hasMadeToOrderItems = useMemo(
+    () => cart.some((item) => item.product?.fulfillmentType === 'made_to_order'),
+    [cart]
+  );
 
   const [validationError, setValidationError] = useState('');
 
@@ -468,6 +480,7 @@ export default function MobileCheckoutView() {
         };
       });
 
+      const cleanedFitNotes = sanitizeFitNotes(fitNotes);
       const orderPayload: any = {
         orderNumber: orderNum,
         customerName: formData.name,
@@ -484,7 +497,9 @@ export default function MobileCheckoutView() {
           shoulderCm: 0,
           waistCm: 0,
           inseamCm: 0,
+          ...(cleanedFitNotes ? { fitNotes: cleanedFitNotes } : {}),
         },
+        ...(cleanedFitNotes ? { fitNotes: cleanedFitNotes } : {}),
         items: cart.map((item) => ({
           productId: item.product.id,
           productName: item.product.name,
@@ -498,6 +513,9 @@ export default function MobileCheckoutView() {
           colorHex: item.selectedColor?.hex || '#111111',
           imageUrl: item.selectedColor?.imageUrl || item.product.imageUrl,
           category: item.product.category,
+          fulfillmentType: item.product.fulfillmentType || 'ready_to_ship',
+          productionDays: item.product.productionLeadTime || item.product.dispatchDays || '',
+          productionLeadTime: item.product.productionLeadTime || '',
         })),
         vendorPackages: vendorPackagesPayload,
         paymentRef,
@@ -851,6 +869,64 @@ export default function MobileCheckoutView() {
             )}
           </div>
         </section>
+
+        {/* Optional 3 Quick Fit Notes for Made-to-Order Pieces */}
+        {hasMadeToOrderItems && (
+          <section className="space-y-2.5 animate-fadeIn">
+            <div className="px-1 flex items-center justify-between">
+              <span className="text-[10px] font-mono-luxury uppercase tracking-[0.18em] text-[var(--gold-accent)]">
+                Quick Fit Notes · Optional
+              </span>
+              <span className="text-[10px] font-mono-luxury text-[var(--text-muted)]">
+                Made-to-Order
+              </span>
+            </div>
+
+            <div className="p-4 rounded-[22px] bg-[var(--bg-surface)] border border-[var(--gold-accent)]/30 space-y-3">
+              <p className="text-[11px] text-[var(--text-secondary)] font-light leading-relaxed">
+                Leave blank for standard sizing, or share up to 3 quick length references for your tailor.
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                <div className="space-y-1">
+                  <label className="block text-[9.5px] font-mono-luxury uppercase text-[var(--text-muted)] px-0.5">
+                    Height
+                  </label>
+                  <input
+                    type="text"
+                    value={fitNotes.height}
+                    onChange={(e) => setFitNotes((prev) => ({ ...prev, height: e.target.value }))}
+                    placeholder="5'10"
+                    className="w-full h-10 px-2.5 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--gold-accent)] focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[9.5px] font-mono-luxury uppercase text-[var(--text-muted)] px-0.5">
+                    Top Len
+                  </label>
+                  <input
+                    type="text"
+                    value={fitNotes.topLength}
+                    onChange={(e) => setFitNotes((prev) => ({ ...prev, topLength: e.target.value }))}
+                    placeholder="31 in"
+                    className="w-full h-10 px-2.5 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--gold-accent)] focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[9.5px] font-mono-luxury uppercase text-[var(--text-muted)] px-0.5">
+                    Trouser
+                  </label>
+                  <input
+                    type="text"
+                    value={fitNotes.trouserLength}
+                    onChange={(e) => setFitNotes((prev) => ({ ...prev, trouserLength: e.target.value }))}
+                    placeholder="42 in"
+                    className="w-full h-10 px-2.5 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--gold-accent)] focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* Section 3: Order Summary */}
         <section className="space-y-2.5">

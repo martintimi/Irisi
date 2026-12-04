@@ -14,7 +14,13 @@ import {
   sendBuyerOrderDispatchedSms,
   sendBuyerOrderDeliveredSms,
   sendVendorPayoutReleasedSms,
+  sendTransactionalSms,
 } from '@/lib/services/smsService';
+import {
+  sanitizeFitNotes,
+  parseProductionMaxDays,
+  computePackageSlaInfo,
+} from '@/lib/utils/orderSla';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -135,6 +141,15 @@ export async function GET(request: Request) {
         }
       }
 
+      const rawMetaItems = Array.isArray(o.customer_measurements?.items)
+        ? o.customer_measurements.items
+        : [];
+      const metaItemByProduct = new Map<string, any>();
+      rawMetaItems.forEach((mi: any) => {
+        const key = String(mi.productId || mi.product_id || mi.id || '').trim();
+        if (key) metaItemByProduct.set(key, mi);
+      });
+
       return {
         id: o.id,
         orderNumber: o.order_number || o.id,
@@ -151,22 +166,26 @@ export async function GET(request: Request) {
         trackingStage: resolvedStage,
         date: `${dateStr}, ${timeStr}`,
         createdAt: o.created_at,
+        fitNotes: o.customer_measurements?.fitNotes || null,
+        escrowStatus: o.customer_measurements?.escrowStatus || null,
+        buyerApprovedAt: o.customer_measurements?.buyerApprovedAt || null,
         vendorPackages,
         trackingDetails: resolvedTrackingDetails,
         items: relevantItems.map((item: any) => {
           const pId = item.product_id || item.productId;
           const vId = item.vendor_id || item.vendorId || 'moji-wears';
           const pName = item.product_name || item.productName || 'Item';
-          const matchedImage = item.image_url || item.imageUrl || productImageMap.get(pId) || '/images/no-product.svg';
+          const metaMatch = pId ? metaItemByProduct.get(String(pId)) : null;
+          const matchedImage = item.image_url || item.imageUrl || metaMatch?.imageUrl || productImageMap.get(pId) || '/images/no-product.svg';
           const rawColor = item.color || item.colorName || 'As Pictured';
           const isHex = typeof rawColor === 'string' && rawColor.startsWith('#');
-          const colorName = item.colorName || (isHex ? 'Standard' : rawColor);
-          const colorHex = item.colorHex || (isHex ? rawColor : '#111111');
+          const colorName = item.colorName || metaMatch?.colorName || (isHex ? 'Standard' : rawColor);
+          const colorHex = item.colorHex || metaMatch?.colorHex || (isHex ? rawColor : '#111111');
           return {
             id: item.id || `item-${pId}`,
             productId: pId,
             vendorId: vId,
-            vendorName: item.vendorName || (vId ? vId.replace(/-/g, ' ').toUpperCase() : 'MOJI WEARS'),
+            vendorName: item.vendorName || metaMatch?.vendorName || (vId ? vId.replace(/-/g, ' ').toUpperCase() : 'MOJI WEARS'),
             productName: pName,
             price: Number(item.price || 0),
             size: item.size || item.selectedSize || 'M',
@@ -175,6 +194,8 @@ export async function GET(request: Request) {
             colorHex: colorHex,
             quantity: Number(item.quantity || 1),
             imageUrl: matchedImage,
+            fulfillmentType: item.fulfillmentType || metaMatch?.fulfillmentType || 'ready_to_ship',
+            productionDays: item.productionLeadTime || item.productionDays || metaMatch?.productionLeadTime || metaMatch?.productionDays || '',
             status: item.status || o.status || 'escrow_secured'
           };
         })
@@ -264,12 +285,36 @@ export async function POST(request: Request) {
         const trackingCode = bookedShipment?.trackingNumber || '';
         const resolvedCourier = bookedShipment?.courierName || chosenCourierName;
 
+        // Made-to-Order SLA calculation (promised lead time + 24h grace; Ready-to-Ship = 48h)
+        const mtoItems = vItems.filter((it: any) => it.fulfillmentType === 'made_to_order');
+        const isMadeToOrder = mtoItems.length > 0;
+        let longestProductionDaysLabel = isMadeToOrder ? '5–7 days' : '1–2 days';
+        let maxLeadDays = isMadeToOrder ? 5 : 2;
+        if (isMadeToOrder) {
+          for (const mIt of mtoItems) {
+            const leadStr = mIt.productionLeadTime || mIt.productionDays || '';
+            const parsed = parseProductionMaxDays(leadStr, true);
+            if (parsed >= maxLeadDays) {
+              maxLeadDays = parsed;
+              if (leadStr) longestProductionDaysLabel = leadStr;
+            }
+          }
+        }
+        const slaHours = isMadeToOrder ? (maxLeadDays + 1) * 24 : 48;
+        const slaDeadlineAt = new Date(Date.now() + slaHours * 3600_000).toISOString();
+
         initialVendorPackages[vId] = {
           vendorId: vId,
           vendorName: firstItem.vendorName || vId.replace(/-/g, ' ').toUpperCase(),
           vendorCity: vCity,
           vendorState: vState,
           status: 'escrow_secured',
+          escrowStatus: 'locked',
+          isMadeToOrder,
+          productionDays: longestProductionDaysLabel,
+          slaDeadlineAt,
+          slaExtendedHours: 0,
+          slaExtensionCount: 0,
           deliveryMethod: method,
           courierServiceType,
           courierName: resolvedCourier,
@@ -317,8 +362,10 @@ export async function POST(request: Request) {
       return clean;
     });
 
+    const sanitizedFitNotes = sanitizeFitNotes(body.fitNotes || body.customerMeasurements?.fitNotes);
     const measurementsData = {
       ...(body.customerMeasurements || {}),
+      ...(sanitizedFitNotes ? { fitNotes: sanitizedFitNotes } : {}),
       items: sanitizedItems,
       vendorPackages: initialVendorPackages,
       packageMethods: body.packageMethods || {},
@@ -870,12 +917,237 @@ export async function PATCH(request: Request) {
       });
     }
 
+    // Handle Made-to-Order / Dispatch SLA Extension (+48 Hours granted by buyer)
+    if (action === 'sla_extend_48h') {
+      const targetKey =
+        Object.keys(existingVendorPackages).find((k) => {
+          const ck = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+          const ct = targetVendorId.replace(/[^a-z0-9]/g, '');
+          return ck === ct || ck.includes(ct) || ct.includes(ck);
+        }) || targetVendorId || Object.keys(existingVendorPackages)[0] || '';
+
+      if (!targetKey || !existingVendorPackages[targetKey]) {
+        return NextResponse.json({ error: 'Vendor package not found for SLA extension' }, { status: 404 });
+      }
+
+      const pkg = existingVendorPackages[targetKey];
+      if (Number(pkg.trackingStage || 1) >= 3) {
+        return NextResponse.json({ error: 'This package has already been dispatched.' }, { status: 400 });
+      }
+      if (pkg.slaCancelled || pkg.status === 'cancelled_sla') {
+        return NextResponse.json({ error: 'This package was already cancelled.' }, { status: 400 });
+      }
+
+      const currentSla = computePackageSlaInfo(pkg, existingOrder.created_at, existingMeasurements.items || []);
+      const baseMs = Math.max(Date.now(), new Date(currentSla.deadlineIso).getTime());
+      const newDeadlineIso = new Date(baseMs + 48 * 3600_000).toISOString();
+      const nextExtendedHours = Number(pkg.slaExtendedHours || 0) + 48;
+      const nextExtensionCount = Number(pkg.slaExtensionCount || 0) + 1;
+
+      existingVendorPackages[targetKey] = {
+        ...pkg,
+        slaDeadlineAt: newDeadlineIso,
+        slaExtendedHours: nextExtendedHours,
+        slaExtensionCount: nextExtensionCount,
+        slaLastExtendedAt: new Date().toISOString(),
+        lastUpdated: new Date().toISOString(),
+      };
+
+      const { data: extOrder, error: extErr } = await adminClient
+        .from('orders')
+        .update({
+          customer_measurements: {
+            ...existingMeasurements,
+            vendorPackages: existingVendorPackages,
+          },
+        })
+        .eq('id', existingOrder.id)
+        .select()
+        .single();
+
+      if (extErr) {
+        return NextResponse.json({ error: extErr.message }, { status: 500 });
+      }
+
+      // Notify vendor in-app + SMS so they immediately finish & upload dispatch proof
+      try {
+        await adminClient.from('notifications').insert({
+          vendor_id: pkg.vendorId || targetKey,
+          title: `SLA Extended (+48h): Order ${existingOrder.order_number}`,
+          message: `The buyer kindly extended your dispatch deadline by 48 hours for order ${existingOrder.order_number}. Please upload pre-dispatch proof & ship before ${new Date(newDeadlineIso).toLocaleDateString('en-US', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}.`,
+          type: 'order_update',
+          read: false,
+          action_url: '/vendor-portal/orders',
+        });
+
+        const { data: vRow } = await adminClient
+          .from('vendors')
+          .select('phone, brand_name')
+          .eq('id', pkg.vendorId || targetKey)
+          .maybeSingle();
+        if (vRow?.phone) {
+          await sendTransactionalSms({
+            to: vRow.phone,
+            channel: 'dnd',
+            message: `IRISI SLA ALERT: Buyer extended order #${existingOrder.order_number} by +48h. Upload finished proof & dispatch now to avoid auto-cancellation: irisimi.ng/vendor-portal/orders`,
+          }).catch(() => {});
+        }
+      } catch {}
+
+      return NextResponse.json({
+        success: true,
+        message: 'Dispatch deadline extended by 48 hours. The brand has been alerted immediately.',
+        newDeadlineAt: newDeadlineIso,
+        order: extOrder,
+      });
+    }
+
+    // Handle Made-to-Order / Dispatch SLA Breach -> 100% Escrow Refund Cancellation
+    if (action === 'sla_cancel_refund') {
+      const targetKey =
+        Object.keys(existingVendorPackages).find((k) => {
+          const ck = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+          const ct = targetVendorId.replace(/[^a-z0-9]/g, '');
+          return ck === ct || ck.includes(ct) || ct.includes(ck);
+        }) || targetVendorId || Object.keys(existingVendorPackages)[0] || '';
+
+      if (!targetKey || !existingVendorPackages[targetKey]) {
+        return NextResponse.json({ error: 'Vendor package not found for SLA cancellation' }, { status: 404 });
+      }
+
+      const pkg = existingVendorPackages[targetKey];
+      if (Number(pkg.trackingStage || 1) >= 3) {
+        return NextResponse.json({ error: 'This package has already been dispatched and cannot be SLA-cancelled.' }, { status: 400 });
+      }
+
+      const slaInfo = computePackageSlaInfo(pkg, existingOrder.created_at, existingMeasurements.items || []);
+      if (!slaInfo.isOverdue) {
+        return NextResponse.json(
+          { error: `Dispatch window has not expired yet (${slaInfo.humanRemaining}).` },
+          { status: 400 }
+        );
+      }
+
+      existingVendorPackages[targetKey] = {
+        ...pkg,
+        status: 'cancelled_sla',
+        slaCancelled: true,
+        slaCancelledAt: new Date().toISOString(),
+        escrowStatus: 'refund_requested',
+        lastUpdated: new Date().toISOString(),
+      };
+
+      const allCancelled = Object.values(existingVendorPackages).every(
+        (p: any) => p?.slaCancelled || p?.status === 'cancelled_sla'
+      );
+
+      const { data: cancelledOrder, error: cancErr } = await adminClient
+        .from('orders')
+        .update({
+          status: allCancelled ? 'cancelled' : existingOrder.status,
+          customer_measurements: {
+            ...existingMeasurements,
+            escrowStatus: allCancelled ? 'refund_requested' : (existingMeasurements.escrowStatus || 'locked'),
+            vendorPackages: existingVendorPackages,
+          },
+        })
+        .eq('id', existingOrder.id)
+        .select()
+        .single();
+
+      if (cancErr) {
+        return NextResponse.json({ error: cancErr.message }, { status: 500 });
+      }
+
+      await adminClient
+        .from('order_items')
+        .update({ status: 'cancelled' })
+        .eq('order_id', existingOrder.id)
+        .ilike('vendor_id', `%${pkg.vendorId || targetKey}%`);
+
+      // Log high-priority Admin refund queue alert + notify vendor
+      try {
+        await adminClient.from('notifications').insert({
+          title: `ORDER_DISPUTE:${existingOrder.order_number}`,
+          message: JSON.stringify({
+            orderId: existingOrder.id,
+            orderNumber: existingOrder.order_number,
+            vendorId: pkg.vendorId || targetKey,
+            vendorName: pkg.vendorName || targetKey,
+            customerName: existingOrder.customer_name,
+            customerEmail: existingOrder.customer_email,
+            customerPhone: existingOrder.customer_phone,
+            totalAmount: existingOrder.total_amount,
+            reason: 'Missed Dispatch SLA — 100% Automatic Escrow Refund Requested',
+            details: `Package exceeded promised turnaround + grace deadline (${slaInfo.deadlineFormatted}) without pre-dispatch proof or dispatch.`,
+            status: 'open',
+            openedAt: new Date().toISOString(),
+            kind: 'sla_refund',
+          }),
+          type: 'order_dispute',
+          read: false,
+        });
+
+        await adminClient.from('notifications').insert({
+          vendor_id: pkg.vendorId || targetKey,
+          title: `Order Cancelled (Missed SLA): ${existingOrder.order_number}`,
+          message: `Buyer cancelled order ${existingOrder.order_number} for a 100% escrow refund because dispatch SLA passed without shipment proof.`,
+          type: 'order_update',
+          read: false,
+          action_url: '/vendor-portal/orders',
+        });
+      } catch {}
+
+      return NextResponse.json({
+        success: true,
+        message: 'Package cancelled for a 100% escrow refund. Our treasury team has queued your instant refund.',
+        order: cancelledOrder,
+      });
+    }
+
     // Handle Explicit Buyer Approval (Releases Escrow Immediately)
     if (action === 'buyer_approve_escrow') {
+      const nowIso = new Date().toISOString();
+      const updatedPkgs = { ...existingVendorPackages };
+      if (targetVendorId && targetVendorId !== 'all') {
+        const matchKey =
+          Object.keys(updatedPkgs).find((k) => {
+            const ck = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+            const ct = targetVendorId.replace(/[^a-z0-9]/g, '');
+            return ck === ct || ck.includes(ct) || ct.includes(ck);
+          }) || targetVendorId;
+        if (updatedPkgs[matchKey]) {
+          updatedPkgs[matchKey] = {
+            ...updatedPkgs[matchKey],
+            status: 'delivered',
+            trackingStage: 4,
+            deliveredAt: updatedPkgs[matchKey].deliveredAt || nowIso,
+            escrowStatus: 'released',
+            escrowReleasedAt: nowIso,
+            escrowReleasedBy: 'buyer_approved',
+            lastUpdated: nowIso,
+          };
+        }
+      } else {
+        Object.keys(updatedPkgs).forEach((k) => {
+          updatedPkgs[k] = {
+            ...updatedPkgs[k],
+            status: 'delivered',
+            trackingStage: 4,
+            deliveredAt: updatedPkgs[k].deliveredAt || nowIso,
+            escrowStatus: 'released',
+            escrowReleasedAt: nowIso,
+            escrowReleasedBy: 'buyer_approved',
+            lastUpdated: nowIso,
+          };
+        });
+      }
+
       const approvedMeasurements = {
         ...existingMeasurements,
         escrowStatus: 'released',
-        buyerApprovedAt: new Date().toISOString(),
+        buyerApprovedAt: nowIso,
+        vendorPackages: updatedPkgs,
       };
       const { data: approvedOrder, error: appErr } = await adminClient
         .from('orders')
@@ -945,19 +1217,28 @@ export async function PATCH(request: Request) {
       }
 
       // 1. Update ONLY this vendor's package
+      const isStage4 = Number(trackingStage) === 4 || status === 'delivered';
+      const awaitingInspection = Boolean(body.awaitingBuyerInspection);
+      const nowIso = new Date().toISOString();
+      const prevPkg = existingVendorPackages[matchedVendorKey] || {};
       existingVendorPackages[matchedVendorKey] = {
-        ...(existingVendorPackages[matchedVendorKey] || {}),
+        ...prevPkg,
         status,
         trackingStage: Number(trackingStage || 1),
-        waybillNumber: waybillNumber !== undefined ? waybillNumber : (existingVendorPackages[matchedVendorKey]?.waybillNumber || ''),
-        courierName: body.courierName !== undefined ? body.courierName : (existingVendorPackages[matchedVendorKey]?.courierName || ''),
-        driverPhone: driverPhone !== undefined ? driverPhone : (existingVendorPackages[matchedVendorKey]?.driverPhone || ''),
-        driverName: driverName !== undefined ? driverName : (existingVendorPackages[matchedVendorKey]?.driverName || ''),
-        pickupStatus: body.pickupStatus !== undefined ? body.pickupStatus : (existingVendorPackages[matchedVendorKey]?.pickupStatus || (Number(trackingStage) === 2 ? 'ready_for_pickup' : Number(trackingStage) === 3 ? 'in_transit' : Number(trackingStage) === 4 ? 'delivered' : 'pending_packaging')),
-        deliveryIssue: body.deliveryIssue !== undefined ? body.deliveryIssue : (existingVendorPackages[matchedVendorKey]?.deliveryIssue || null),
-        preDispatchProofUrl: preDispatchProofUrl !== undefined ? preDispatchProofUrl : (existingVendorPackages[matchedVendorKey]?.preDispatchProofUrl || null),
-        deliveredAt: Number(trackingStage) === 4 ? (existingVendorPackages[matchedVendorKey]?.deliveredAt || new Date().toISOString()) : existingVendorPackages[matchedVendorKey]?.deliveredAt,
-        lastUpdated: new Date().toISOString()
+        waybillNumber: waybillNumber !== undefined ? waybillNumber : (prevPkg.waybillNumber || ''),
+        courierName: body.courierName !== undefined ? body.courierName : (prevPkg.courierName || ''),
+        driverPhone: driverPhone !== undefined ? driverPhone : (prevPkg.driverPhone || ''),
+        driverName: driverName !== undefined ? driverName : (prevPkg.driverName || ''),
+        pickupStatus: body.pickupStatus !== undefined ? body.pickupStatus : (prevPkg.pickupStatus || (Number(trackingStage) === 2 ? 'ready_for_pickup' : Number(trackingStage) === 3 ? 'in_transit' : Number(trackingStage) === 4 ? 'delivered' : 'pending_packaging')),
+        deliveryIssue: body.deliveryIssue !== undefined ? body.deliveryIssue : (prevPkg.deliveryIssue || null),
+        preDispatchProofUrl: preDispatchProofUrl !== undefined ? preDispatchProofUrl : (prevPkg.preDispatchProofUrl || null),
+        deliveredAt: isStage4 ? (prevPkg.deliveredAt || nowIso) : prevPkg.deliveredAt,
+        escrowStatus: isStage4
+          ? (awaitingInspection ? 'inspection_48h' : 'released')
+          : (prevPkg.escrowStatus || 'locked'),
+        escrowReleasedAt: isStage4 && !awaitingInspection ? (prevPkg.escrowReleasedAt || nowIso) : prevPkg.escrowReleasedAt,
+        escrowReleasedBy: isStage4 && !awaitingInspection ? (body.releasedBy || 'buyer_approved') : prevPkg.escrowReleasedBy,
+        lastUpdated: nowIso
       };
 
       if (matchedVendorKey !== targetVendorId) {
@@ -1235,9 +1516,9 @@ export async function PATCH(request: Request) {
           );
         }
 
-        // Vendor email: payment settlement released
+        // Vendor email: payment settlement released (skip if rider/courier just marked arrived awaiting 48h buyer inspection!)
         const vIdToNotify = targetVendorId || (allVendorIds.size === 1 ? Array.from(allVendorIds)[0] : '');
-        if (vIdToNotify) {
+        if (vIdToNotify && !body.awaitingBuyerInspection) {
           const { data: vRecord } = await adminClient
             .from('vendors')
             .select('id, brand_name, designer_name, email, phone, bank_name, account_number')

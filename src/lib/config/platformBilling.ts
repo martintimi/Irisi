@@ -15,6 +15,8 @@ export interface PlatformBillingConfig {
   freeTierProductLimit: number;
   /** Option B default = false (Free tier keeps basic storefront with marketplace discovery below; Plus gets white-label storefront). Set true to strictly gate storefront links. */
   requirePlusForStorefront: boolean;
+  /** Automated 48h post-delivery escrow auto-release switch (default false for manual Launch Week 1 control; toggle ON in Admin anytime) */
+  autoReleaseEscrow48h: boolean;
   updatedAt: string;
 }
 
@@ -27,6 +29,7 @@ export const DEFAULT_PLATFORM_BILLING_CONFIG: PlatformBillingConfig = {
   plusMonthlyPriceNgn: 5000,
   freeTierProductLimit: 12,
   requirePlusForStorefront: false,
+  autoReleaseEscrow48h: false,
   updatedAt: new Date().toISOString(),
 };
 
@@ -65,6 +68,7 @@ export function normalizeBillingConfig(raw?: Partial<PlatformBillingConfig> | nu
   );
 
   const requirePlusForStorefront = Boolean(input.requirePlusForStorefront);
+  const autoReleaseEscrow48h = Boolean(input.autoReleaseEscrow48h);
 
   return {
     freeLaunchMode,
@@ -75,6 +79,7 @@ export function normalizeBillingConfig(raw?: Partial<PlatformBillingConfig> | nu
     plusMonthlyPriceNgn,
     freeTierProductLimit,
     requirePlusForStorefront,
+    autoReleaseEscrow48h,
     updatedAt: input.updatedAt || new Date().toISOString(),
   };
 }

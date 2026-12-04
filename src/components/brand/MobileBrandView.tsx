@@ -17,6 +17,9 @@ interface MobileBrandViewProps {
   brandSlug: string;
   vendorProducts: any[];
   vendorProfile: any;
+  activeStoriesCount?: number;
+  hasUnseenStories?: boolean;
+  onOpenStories?: () => void;
 }
 
 export default function MobileBrandView({
@@ -24,6 +27,9 @@ export default function MobileBrandView({
   brandSlug,
   vendorProducts,
   vendorProfile,
+  activeStoriesCount = 0,
+  hasUnseenStories = false,
+  onOpenStories,
 }: MobileBrandViewProps) {
   const router = useRouter();
   const {
@@ -112,19 +118,55 @@ export default function MobileBrandView({
 
         {/* Brand Meta Overlay */}
         <div className="absolute bottom-4 inset-x-4 flex items-end gap-3.5">
-          <div className="h-14 w-24 rounded-2xl bg-black border border-[var(--gold-accent)]/50 flex items-center justify-center font-editorial font-bold text-2xl text-[var(--gold-accent)] shadow-xl shrink-0 overflow-hidden relative p-1">
-            {vendorProfile?.logoUrl || vendorProfile?.logo ? (
-              <Image
-                src={vendorProfile.logoUrl || vendorProfile.logo}
-                alt={brandName}
-                fill
-                unoptimized
-                className="object-contain"
-              />
-            ) : (
-              <span>{brandName.charAt(0)}</span>
-            )}
-          </div>
+          {activeStoriesCount > 0 && onOpenStories ? (
+            <button
+              type="button"
+              onClick={onOpenStories}
+              aria-label={`Watch ${brandName} stories`}
+              className={`relative shrink-0 rounded-2xl p-[2.5px] shadow-xl active:scale-95 transition-transform cursor-pointer ${
+                hasUnseenStories
+                  ? 'bg-gradient-to-tr from-[#d4af37] via-[#f5e1a4] to-[#b8860b]'
+                  : 'bg-white/25'
+              }`}
+            >
+              <div className="h-14 w-24 rounded-[14px] bg-black flex items-center justify-center font-editorial font-normal text-2xl text-[var(--gold-accent)] overflow-hidden relative p-1">
+                {vendorProfile?.logoUrl || vendorProfile?.logo ? (
+                  <Image
+                    src={vendorProfile.logoUrl || vendorProfile.logo}
+                    alt={brandName}
+                    fill
+                    unoptimized
+                    className="object-contain"
+                  />
+                ) : (
+                  <span>{brandName.charAt(0)}</span>
+                )}
+              </div>
+              <span
+                className={`absolute -bottom-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full text-[8px] font-mono-luxury uppercase tracking-wider whitespace-nowrap shadow-md ${
+                  hasUnseenStories
+                    ? 'bg-[var(--gold-accent)] text-black font-bold'
+                    : 'bg-zinc-900 text-zinc-200 border border-white/15'
+                }`}
+              >
+                {hasUnseenStories ? `Story · ${activeStoriesCount}` : 'Viewed'}
+              </span>
+            </button>
+          ) : (
+            <div className="h-14 w-24 rounded-2xl bg-black border border-[var(--gold-accent)]/50 flex items-center justify-center font-editorial font-normal text-2xl text-[var(--gold-accent)] shadow-xl shrink-0 overflow-hidden relative p-1">
+              {vendorProfile?.logoUrl || vendorProfile?.logo ? (
+                <Image
+                  src={vendorProfile.logoUrl || vendorProfile.logo}
+                  alt={brandName}
+                  fill
+                  unoptimized
+                  className="object-contain"
+                />
+              ) : (
+                <span>{brandName.charAt(0)}</span>
+              )}
+            </div>
+          )}
 
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 flex-wrap">
