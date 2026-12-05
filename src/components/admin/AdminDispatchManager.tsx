@@ -1,12 +1,15 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import {
   Truck, Plus, Save, RefreshCw, Phone, Mail, MapPin, Copy, Check,
   ExternalLink, MessageCircle, Trash2, ShieldCheck, Loader2,
-  UserPlus, Bike, Car, Radio, Wallet, Sparkles, Pause, Play
+  UserPlus, Bike, Car, Radio, Wallet, Sparkles, Pause, Play, Navigation
 } from 'lucide-react';
 import Link from 'next/link';
+import { supabase } from '@/lib/supabase/client';
+import { useStore } from '@/lib/store/useStore';
 import {
   DEFAULT_DISPATCH_ZONE_CONFIG,
   DispatchRider,
@@ -15,10 +18,22 @@ import {
   normalizePhoneDigits,
 } from '@/lib/config/dispatchConfig';
 
+const LiveDispatchMap = dynamic(() => import('@/components/dispatch/LiveDispatchMap'), {
+  ssr: false,
+  loading: () => (
+    <div className="w-full h-[260px] rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] flex items-center justify-center">
+      <Loader2 className="h-5 w-5 animate-spin text-[var(--text-muted)]" />
+    </div>
+  ),
+});
+
 export default function AdminDispatchManager() {
+  const { theme } = useStore();
+  const isDark = theme === 'dark';
   const [config, setConfig] = useState<DispatchZoneConfig>(DEFAULT_DISPATCH_ZONE_CONFIG);
   const [riders, setRiders] = useState<DispatchRider[]>([]);
   const [jobs, setJobs] = useState<any[]>([]);
+  const [trackedJobId, setTrackedJobId] = useState<string | null>(null);
   const [summary, setSummary] = useState({
     totalJobs: 0,
     unassignedCount: 0,
@@ -82,6 +97,15 @@ export default function AdminDispatchManager() {
 
   useEffect(() => {
     loadAll();
+    const channel = supabase
+      .channel('admin-dispatch-live-gps')
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'orders' }, () => {
+        loadAll();
+      })
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, [loadAll]);
 
   const handleSaveZones = async (e: React.FormEvent) => {
@@ -245,7 +269,7 @@ export default function AdminDispatchManager() {
             className="px-4 py-2.5 rounded-full bg-[var(--gold-accent)] text-black text-xs font-mono-luxury uppercase font-bold tracking-wider inline-flex items-center gap-1.5 shadow-md"
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            <span>Open 3D Rider Portal</span>
+            <span>Open Dispatch Rider Portal</span>
           </Link>
           <button
             type="button"
@@ -564,6 +588,11 @@ export default function AdminDispatchManager() {
                           {r.email && <span>· {r.email}</span>}
                           <span>· {r.baseCity}, {r.baseState}</span>
                           {r.handlesInterstate && <span className="text-sky-400">· Interstate Ready</span>}
+                          {r.lastLocation && (
+                            <span className="text-emerald-500 inline-flex items-center gap-1">
+                              · <Radio className="h-3 w-3 animate-pulse" /> GPS Live
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -623,18 +652,71 @@ export default function AdminDispatchManager() {
         </div>
       </div>
 
-      {/* SECTION 3: LIVE ORDER DISPATCH & ASSIGNMENT QUEUE */}
-      <div className="p-6 rounded-3xl surface-card border border-[var(--border-subtle)] space-y-4">
+      {/* SECTION 3: ADMIN LIVE TRACKING MAP + ORDER DISPATCH QUEUE */}
+      <div className="p-6 rounded-3xl surface-card border border-[var(--border-subtle)] space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h3 className="font-editorial text-xl font-normal text-[var(--text-primary)]">
-              Live Order Dispatch Queue ({jobs.length})
+              Live Dispatch Radar &amp; Order Queue ({jobs.length})
             </h3>
             <p className="text-xs font-mono-luxury text-[var(--text-secondary)]">
-              Assign any order to a dispatch rider — triggers instant Email + SMS alert and builds a 1-tap WhatsApp Dispatch Slip.
+              Watch live rider GPS from pickup to drop-off, expand full-screen map, and assign riders with instant Email + SMS + WhatsApp slips.
             </p>
           </div>
         </div>
+
+        {/* Live Interactive Tracking Map for Selected / Active Order */}
+        {(() => {
+          const activeTrackedJob =
+            jobs.find((j) => j.jobId === trackedJobId) ||
+            jobs.find((j) => j.riderLocation && j.dispatchStatus !== 'delivered') ||
+            jobs.find((j) => j.dispatchStatus !== 'delivered') ||
+            jobs[0] ||
+            null;
+
+          if (!activeTrackedJob) return null;
+
+          return (
+            <div className="space-y-2.5 p-4 rounded-2xl bg-[var(--bg-primary)] border border-[var(--border-subtle)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono-luxury">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 text-[var(--gold-accent)] font-bold">
+                    <Radio className="h-3.5 w-3.5 animate-pulse" />
+                    <span>Tracking {activeTrackedJob.orderNumber}</span>
+                  </span>
+                  <span className="text-[var(--text-secondary)]">
+                    {activeTrackedJob.vendorName} ({activeTrackedJob.pickupCity}) → {activeTrackedJob.customerName} ({activeTrackedJob.dropoffCity})
+                  </span>
+                </div>
+                {activeTrackedJob.assignedRiderName && (
+                  <span className="text-emerald-500">
+                    Rider: <strong>{activeTrackedJob.assignedRiderName}</strong>
+                    {activeTrackedJob.riderLocation ? ' · Live GPS' : ' · Awaiting GPS'}
+                  </span>
+                )}
+              </div>
+
+              <LiveDispatchMap
+                pickupAddress={activeTrackedJob.pickupAddress}
+                pickupCity={activeTrackedJob.pickupCity}
+                pickupState={activeTrackedJob.pickupState}
+                pickupLabel={`${activeTrackedJob.vendorName} (${activeTrackedJob.pickupCity})`}
+                dropoffAddress={activeTrackedJob.dropoffAddress}
+                dropoffCity={activeTrackedJob.dropoffCity}
+                dropoffState={activeTrackedJob.dropoffState}
+                dropoffLabel={`${activeTrackedJob.customerName} (${activeTrackedJob.dropoffCity})`}
+                status={activeTrackedJob.dispatchStatus}
+                riderGps={activeTrackedJob.riderLocation || null}
+                riderName={activeTrackedJob.assignedRiderName || ''}
+                isDark={isDark}
+                heightClassName="h-[270px] sm:h-[320px]"
+                showControls
+                showDirectionsToggle
+                viewer="admin"
+              />
+            </div>
+          );
+        })()}
 
         {jobs.length === 0 ? (
           <div className="p-10 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-center text-xs font-mono-luxury text-[var(--text-muted)]">
@@ -645,7 +727,11 @@ export default function AdminDispatchManager() {
             {jobs.slice(0, 35).map((job) => (
               <div
                 key={job.jobId}
-                className="p-4 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                className={`p-4 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors ${
+                  trackedJobId === job.jobId
+                    ? 'bg-[var(--bg-primary)] border-[var(--gold-accent)]'
+                    : 'bg-[var(--bg-secondary)] border-[var(--border-subtle)]'
+                }`}
               >
                 <div className="space-y-1 min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -666,6 +752,12 @@ export default function AdminDispatchManager() {
                     >
                       {job.dispatchStatus.replace('_', ' ')}
                     </span>
+                    {job.riderLocation && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 text-[10px] font-mono-luxury inline-flex items-center gap-1">
+                        <Radio className="h-2.5 w-2.5 animate-pulse" />
+                        <span>Live GPS</span>
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs text-[var(--text-primary)] font-mono-luxury">
                     <strong>{job.vendorName}</strong> ({job.pickupCity}) → <strong>{job.customerName}</strong> ({job.dropoffCity}, {job.dropoffState})
@@ -678,6 +770,18 @@ export default function AdminDispatchManager() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setTrackedJobId(job.jobId)}
+                    className={`px-3 py-2 rounded-full border text-[11px] font-mono-luxury uppercase inline-flex items-center gap-1 cursor-pointer ${
+                      trackedJobId === job.jobId
+                        ? 'bg-[var(--text-primary)] text-[var(--bg-primary)] border-[var(--text-primary)]'
+                        : 'bg-[var(--bg-primary)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Navigation className="h-3 w-3" />
+                    <span>Live Map</span>
+                  </button>
                   {job.dispatchStatus !== 'delivered' && (
                     <>
                       <select

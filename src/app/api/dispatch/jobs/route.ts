@@ -206,7 +206,7 @@ export async function GET(request: Request) {
           checkpointNote: pkg.checkpointNote || '',
           preDispatchProofUrl: pkg.preDispatchProofUrl || '',
           deliveryProofUrl: pkg.deliveryProofUrl || '',
-          riderLocation: pkg.riderLocation || null,
+          riderLocation: pkg.riderLocation || assignedRider?.lastLocation || null,
           interstatePartner: pkg.interstatePartner || null,
           whatsappSlipUrl: assignedRider
             ? buildRiderWhatsAppSlipUrl({
@@ -462,8 +462,33 @@ export async function PATCH(request: Request) {
       nextPkg.courierName = riderRecord.companyName || `ÌRÍSÍ Dispatch · ${riderRecord.fullName}`;
       nextPkg.dispatchStatus = 'accepted';
       nextPkg.dispatchAcceptedAt = nowIso;
+      if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
+        nextPkg.riderLocation = {
+          lat: Number(Number(lat).toFixed(6)),
+          lng: Number(Number(lng).toFixed(6)),
+          updatedAt: nowIso,
+        };
+      } else if (riderRecord.lastLocation) {
+        nextPkg.riderLocation = riderRecord.lastLocation;
+      }
       nextPkg.checkpointNote = checkpointNote || `${riderRecord.fullName} accepted dispatch and is heading to ${vendorName} for pickup.`;
       responseMsg = `Run accepted! Head to ${vendorName} for pickup.`;
+
+      // Notify vendor in-app so they can watch the rider coming for pickup on their live map
+      if (prevPkg.vendorId) {
+        notifyTasks.push(
+          Promise.resolve(
+            adminClient.from('notifications').insert({
+              vendor_id: prevPkg.vendorId,
+              title: `Rider Heading to Your Store · ${existingOrder.order_number}`,
+              message: `${riderRecord.fullName} (${riderRecord.phone}) accepted order ${existingOrder.order_number} and is on the way to your location for pickup. Track them live in Store Orders.`,
+              type: 'order_update',
+              read: false,
+              action_url: '/vendor-portal/orders',
+            })
+          ).catch(() => {})
+        );
+      }
     } else if (action === 'picked_up') {
       const autoWaybill = waybillNumber || prevPkg.waybillNumber || `IR-DSP-${Math.floor(100000 + Math.random() * 900000)}`;
       nextPkg.dispatchStatus = 'picked_up';
@@ -473,6 +498,15 @@ export async function PATCH(request: Request) {
       nextPkg.pickedUpAt = nowIso;
       nextPkg.waybillNumber = autoWaybill;
       nextPkg.trackingNumber = autoWaybill;
+      if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
+        nextPkg.riderLocation = {
+          lat: Number(Number(lat).toFixed(6)),
+          lng: Number(Number(lng).toFixed(6)),
+          updatedAt: nowIso,
+        };
+      } else if (riderRecord?.lastLocation) {
+        nextPkg.riderLocation = riderRecord.lastLocation;
+      }
       if (riderRecord) {
         nextPkg.assignedRiderId = riderRecord.id;
         nextPkg.driverName = riderRecord.fullName;

@@ -214,6 +214,17 @@ export async function PATCH(request: Request) {
       ...(body.accountName !== undefined ? { accountName: String(body.accountName).trim() || undefined } : {}),
       ...(body.status === 'active' || body.status === 'paused' ? { status: body.status } : {}),
       ...(typeof body.isOnline === 'boolean' ? { isOnline: body.isOnline } : {}),
+      ...(body.lastLocation &&
+      Number.isFinite(Number(body.lastLocation.lat)) &&
+      Number.isFinite(Number(body.lastLocation.lng))
+        ? {
+            lastLocation: {
+              lat: Number(Number(body.lastLocation.lat).toFixed(6)),
+              lng: Number(Number(body.lastLocation.lng).toFixed(6)),
+              updatedAt: new Date().toISOString(),
+            },
+          }
+        : {}),
       ...(body.regenerateCode ? { accessCode: generateRiderAccessCode() } : {}),
     };
 

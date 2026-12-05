@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import dynamic from 'next/dynamic';
 import { createPortal } from 'react-dom';
 import Image from 'next/image';
 import {
@@ -8,8 +9,18 @@ import {
   Phone, User, Package, RefreshCw, Send, Loader2,
   X, Star, AlertCircle, Printer, Camera
 } from 'lucide-react';
+import { useStore } from '@/lib/store/useStore';
 import VendorLuxuryLoader from './VendorLuxuryLoader';
 import OrderStatusAnimation from './OrderStatusAnimation';
+
+const LiveDispatchMap = dynamic(() => import('@/components/dispatch/LiveDispatchMap'), {
+  ssr: false,
+  loading: () => (
+    <div className="w-full h-[185px] rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] flex items-center justify-center">
+      <Loader2 className="h-5 w-5 animate-spin text-[var(--text-muted)]" />
+    </div>
+  ),
+});
 
 interface MobileVendorOrdersProps {
   vendorOrders: any[];
@@ -30,6 +41,8 @@ export default function MobileVendorOrders({
   onOpenWaybill,
   isUpdatingStatus,
 }: MobileVendorOrdersProps) {
+  const { theme } = useStore();
+  const isDark = theme === 'dark';
   const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'dispatched' | 'delivered'>('all');
 
   // Dispatch Bottom Sheet State (includes Pre-Dispatch Photo Proof)
@@ -354,6 +367,39 @@ export default function MobileVendorOrders({
                     <p className="text-[11px] text-[var(--text-muted)] font-light leading-relaxed pt-1">
                       {ord.instructions}
                     </p>
+                  )}
+
+                  {/* Live Rider Map for Vendor (Shows pickup rider approaching store & live delivery to buyer!) */}
+                  {(ord.assignedRiderId || ord.riderLocation || ord.trackingStage >= 3) && (
+                    <div className="pt-2 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                        <span className="font-mono-luxury uppercase text-[var(--gold-accent)] truncate">
+                          Live Rider · {ord.driverName || ord.courierName}
+                        </span>
+                        {ord.driverPhone && (
+                          <a href={`tel:${ord.driverPhone}`} className="text-[var(--gold-accent)] underline shrink-0">
+                            Call Rider
+                          </a>
+                        )}
+                      </div>
+                      <LiveDispatchMap
+                        pickupAddress={ord.vendorPickupAddress || `${ord.vendorCity || 'Ijebu-Ode'}, ${ord.vendorState || 'Ogun'}`}
+                        pickupCity={ord.vendorCity || 'Ijebu-Ode'}
+                        pickupState={ord.vendorState || 'Ogun'}
+                        pickupLabel="Your Store"
+                        dropoffAddress={ord.deliveryAddress}
+                        dropoffCity={ord.deliveryCity}
+                        dropoffLabel={ord.customerName}
+                        status={ord.dispatchStatus}
+                        riderGps={ord.riderLocation || null}
+                        riderName={ord.driverName || ''}
+                        isDark={isDark}
+                        heightClassName="h-[190px]"
+                        showControls
+                        showDirectionsToggle={false}
+                        viewer="vendor"
+                      />
+                    </div>
                   )}
 
                   {ord.trackingStage >= 4 &&

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { useStore } from '@/lib/store/useStore';
 import Image from 'next/image';
 import {
@@ -20,8 +21,18 @@ import { isBoutiqueVendor } from '@/types';
 import { supabase } from '@/lib/supabase/client';
 import { computePackageSlaInfo, computeEscrowInspectionWindow, hasAnyFitNotes } from '@/lib/utils/orderSla';
 
+const LiveDispatchMap = dynamic(() => import('@/components/dispatch/LiveDispatchMap'), {
+  ssr: false,
+  loading: () => (
+    <div className="w-full h-[210px] rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] flex items-center justify-center">
+      <Loader2 className="h-5 w-5 animate-spin text-[var(--text-muted)]" />
+    </div>
+  ),
+});
+
 export default function VendorOrdersPage() {
-  const { vendorProfile, updateOrderStatus } = useStore();
+  const { vendorProfile, updateOrderStatus, theme } = useStore();
+  const isDark = theme === 'dark';
   const isBoutique = isBoutiqueVendor(vendorProfile);
   const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'dispatched' | 'delivered'>('all');
   const cachedInitOrders = typeof window !== 'undefined'
@@ -266,6 +277,14 @@ export default function VendorOrdersPage() {
       instructions,
       deliveryIssue: myPkg.deliveryIssue || null,
       preDispatchProofUrl: myPkg.preDispatchProofUrl || '',
+      dispatchStatus: myPkg.dispatchStatus || (trackingStage >= 4 ? 'delivered' : trackingStage === 3 ? 'in_transit' : myPkg.assignedRiderId ? 'accepted' : 'unassigned'),
+      assignedRiderId: myPkg.assignedRiderId || '',
+      driverName: myPkg.driverName || '',
+      checkpointNote: myPkg.checkpointNote || '',
+      riderLocation: myPkg.riderLocation || null,
+      vendorCity: myPkg.vendorCity || vendorProfile?.city || 'Ijebu-Ode',
+      vendorState: myPkg.vendorState || vendorProfile?.state || 'Ogun',
+      vendorPickupAddress: [vendorProfile?.location, myPkg.vendorCity || vendorProfile?.city || 'Ijebu-Ode', myPkg.vendorState || vendorProfile?.state || 'Ogun'].filter(Boolean).join(', '),
       fitNotes,
       slaInfo,
       escrowWindow,
@@ -759,6 +778,52 @@ export default function VendorOrdersPage() {
                   <div className="text-[10px] text-[var(--text-muted)]">Item Earnings (100% Escrow Secured)</div>
                 </div>
               </div>
+
+              {/* Live Rider Tracking Map for Vendor (Shows rider heading to your store before pickup & en route to buyer after!) */}
+              {(ord.assignedRiderId || ord.riderLocation || ord.trackingStage >= 3) && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <span className="text-[11px] font-mono-luxury uppercase text-[var(--gold-accent)] font-bold flex items-center gap-1.5">
+                      <Truck className="h-3.5 w-3.5" />
+                      <span>
+                        Live Rider Map · {ord.driverName || ord.courierName}
+                        {ord.trackingStage < 3 ? ' (Heading to Your Store for Pickup)' : ''}
+                      </span>
+                    </span>
+                    {ord.driverPhone && (
+                      <a
+                        href={`tel:${ord.driverPhone}`}
+                        className="text-[11px] font-mono-luxury text-[var(--gold-accent)] underline inline-flex items-center gap-1"
+                      >
+                        <Phone className="h-3 w-3" />
+                        <span>Call Rider ({ord.driverPhone})</span>
+                      </a>
+                    )}
+                  </div>
+                  {ord.checkpointNote && (
+                    <p className="text-xs text-[var(--text-secondary)] font-mono-luxury">
+                      {ord.checkpointNote}
+                    </p>
+                  )}
+                  <LiveDispatchMap
+                    pickupAddress={ord.vendorPickupAddress || `${ord.vendorCity}, ${ord.vendorState}`}
+                    pickupCity={ord.vendorCity}
+                    pickupState={ord.vendorState}
+                    pickupLabel="Your Brand Store"
+                    dropoffAddress={ord.deliveryAddress}
+                    dropoffCity={ord.deliveryCity}
+                    dropoffLabel={`${ord.customerName} (Shopper)`}
+                    status={ord.dispatchStatus}
+                    riderGps={ord.riderLocation}
+                    riderName={ord.driverName || ''}
+                    isDark={isDark}
+                    heightClassName="h-[220px]"
+                    showControls
+                    showDirectionsToggle={false}
+                    viewer="vendor"
+                  />
+                </div>
+              )}
 
               {/* Courier & Driver contact details if already dispatched */}
               {ord.trackingStage >= 3 && (

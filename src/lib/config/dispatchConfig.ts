@@ -66,6 +66,7 @@ export interface DispatchRider {
   accountName?: string;
   status: 'active' | 'paused';
   isOnline: boolean;
+  lastLocation?: { lat: number; lng: number; updatedAt: string } | null;
   createdAt: string;
   updatedAt?: string;
 }

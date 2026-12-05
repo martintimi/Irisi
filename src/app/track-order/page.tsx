@@ -918,9 +918,10 @@ export default function TrackOrderPage() {
                           : pkg.rawPkg?.dispatchStatus || (isDispatched ? 'in_transit' : 'accepted')
                       }
                       riderGps={pkg.rawPkg?.riderLocation || null}
+                      riderName={pkg.rawPkg?.driverName || ''}
                       isDark={isDark}
                       heightClassName="h-[220px]"
-                      showControls={false}
+                      showControls
                       showDirectionsToggle={false}
                       viewer="shopper"
                     />

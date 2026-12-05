@@ -330,12 +330,13 @@ export default function DispatchRiderPortalPage() {
   const [partnerWaybill, setPartnerWaybill] = useState('');
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
 
-  // Real Browser Live GPS State (syncs rider location to live map & shopper /track-order!)
+  // Real Browser Live GPS State (ALWAYS ON when rider is logged in / online so Admin, Brand & Shopper can live-track!)
   const [isSharingGps, setIsSharingGps] = useState(false);
+  const [gpsPermissionBlocked, setGpsPermissionBlocked] = useState(false);
   const [liveRiderGps, setLiveRiderGps] = useState<{ lat: number; lng: number; updatedAt?: string } | null>(null);
   const gpsWatchRef = useRef<number | null>(null);
   const lastGpsSyncRef = useRef<number>(0);
-  const activeGpsJobRef = useRef<DispatchJobItem | null>(null);
+  const activeJobsRef = useRef<DispatchJobItem[]>([]);
 
   // Editable Bank & Profile State (inside Earnings & Account tabs)
   const [bankName, setBankName] = useState('');
@@ -432,86 +433,137 @@ export default function DispatchRiderPortalPage() {
   const detailJob = detailJobId ? allJobsMap.get(detailJobId) || null : null;
   const heroJob = activeJobs[0] || poolJobs[0] || completedJobs[0] || null;
 
-  // Keep latest active job available for background live GPS pings
+  // Keep latest active jobs available for background always-on live GPS pings
   useEffect(() => {
-    activeGpsJobRef.current = detailJob && detailJob.assignedRiderId === rider?.id ? detailJob : activeJobs[0] || null;
-  }, [detailJob, activeJobs, rider?.id]);
+    activeJobsRef.current = activeJobs;
+  }, [activeJobs]);
 
-  // Clean up browser GPS watcher on unmount
-  useEffect(() => {
-    return () => {
-      if (gpsWatchRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
-        navigator.geolocation.clearWatch(gpsWatchRef.current);
+  const syncGpsToBackend = useCallback(
+    (coords: { lat: number; lng: number }, force = false) => {
+      if (isDemoMode || !rider) return;
+      const now = Date.now();
+      if (!force && now - lastGpsSyncRef.current < 12000) return;
+      lastGpsSyncRef.current = now;
+
+      // 1. Update rider's own live GPS so Admin always sees where every online rider is
+      fetch('/api/dispatch/riders', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: rider.id,
+          lastLocation: { lat: coords.lat, lng: coords.lng },
+        }),
+      }).catch(() => {});
+
+      // 2. Sync live GPS onto EVERY active non-delivered order so Shoppers, Vendors & Admin track live!
+      const openJobs = activeJobsRef.current.filter((j) => j.dispatchStatus !== 'delivered');
+      openJobs.forEach((j) => {
+        fetch('/api/dispatch/jobs', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            orderId: j.orderId,
+            orderNumber: j.orderNumber,
+            vendorKey: j.vendorKey,
+            riderId: rider.id,
+            action: 'update_gps',
+            lat: coords.lat,
+            lng: coords.lng,
+          }),
+        }).catch(() => {});
+      });
+    },
+    [isDemoMode, rider]
+  );
+
+  const startLiveGpsWatch = useCallback(
+    (silent = true) => {
+      if (isDemoMode) {
+        setGpsPermissionBlocked(false);
+        setIsSharingGps(true);
+        setLiveRiderGps((prev) => prev || { lat: 6.8245, lng: 3.9088, updatedAt: new Date().toISOString() });
+        if (!silent) notify('Live GPS active — routing from your location to Vendor Pickup.', 'emerald');
+        return;
       }
-    };
-  }, []);
 
-  const handleToggleLiveGps = useCallback(() => {
-    if (isSharingGps) {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        setGpsPermissionBlocked(true);
+        if (!silent) notify('Location / GPS is not supported by this browser.', 'rose');
+        return;
+      }
+
+      if (gpsWatchRef.current !== null) {
+        navigator.geolocation.clearWatch(gpsWatchRef.current);
+        gpsWatchRef.current = null;
+      }
+
+      setGpsPermissionBlocked(false);
+      setIsSharingGps(true);
+
+      gpsWatchRef.current = navigator.geolocation.watchPosition(
+        (pos) => {
+          const coords = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            updatedAt: new Date().toISOString(),
+          };
+          setGpsPermissionBlocked(false);
+          setIsSharingGps(true);
+          setLiveRiderGps(coords);
+          syncGpsToBackend(coords, false);
+        },
+        () => {
+          setIsSharingGps(false);
+          setGpsPermissionBlocked(true);
+          if (!silent) {
+            notify('Location permission is blocked. Allow GPS in your browser settings for live tracking.', 'rose');
+          }
+        },
+        { enableHighAccuracy: true, maximumAge: 8000, timeout: 15000 }
+      );
+    },
+    [isDemoMode, notify, syncGpsToBackend]
+  );
+
+  // ALWAYS-ON LIVE GPS: automatically start tracking as soon as rider is logged in & online (or has active deliveries)
+  useEffect(() => {
+    if (!rider) {
       if (gpsWatchRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
         navigator.geolocation.clearWatch(gpsWatchRef.current);
         gpsWatchRef.current = null;
       }
       setIsSharingGps(false);
-      notify('Live GPS sharing stopped.', 'neutral');
       return;
     }
 
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      if (isDemoMode) {
-        setIsSharingGps(true);
-        setLiveRiderGps({ lat: 6.8218, lng: 3.9224, updatedAt: new Date().toISOString() });
-        notify('Demo Live GPS active on map!', 'emerald');
-      } else {
-        notify('Location / GPS is not supported by this browser.', 'rose');
+    if (isDemoMode || rider.isOnline || activeJobs.length > 0) {
+      startLiveGpsWatch(true);
+    }
+
+    return () => {
+      if (gpsWatchRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(gpsWatchRef.current);
+        gpsWatchRef.current = null;
       }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rider?.id, rider?.isOnline, isDemoMode]);
+
+  const handleToggleLiveGps = useCallback(() => {
+    if (isSharingGps) {
+      if (activeJobsRef.current.length > 0 || rider?.isOnline) {
+        notify('Live GPS stays ON automatically while you are Online or handling a delivery.', 'neutral');
+        return;
+      }
+      if (gpsWatchRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(gpsWatchRef.current);
+        gpsWatchRef.current = null;
+      }
+      setIsSharingGps(false);
       return;
     }
-
-    setIsSharingGps(true);
-    notify('Live GPS started — road route now tracks your real location.', 'emerald');
-
-    gpsWatchRef.current = navigator.geolocation.watchPosition(
-      (pos) => {
-        const coords = {
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          updatedAt: new Date().toISOString(),
-        };
-        setLiveRiderGps(coords);
-
-        const now = Date.now();
-        const targetJob = activeGpsJobRef.current;
-        if (!isDemoMode && rider && targetJob && targetJob.dispatchStatus !== 'delivered' && now - lastGpsSyncRef.current > 15000) {
-          lastGpsSyncRef.current = now;
-          fetch('/api/dispatch/jobs', {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              orderId: targetJob.orderId,
-              orderNumber: targetJob.orderNumber,
-              vendorKey: targetJob.vendorKey,
-              riderId: rider.id,
-              action: 'update_gps',
-              lat: coords.lat,
-              lng: coords.lng,
-            }),
-          }).catch(() => {});
-        }
-      },
-      () => {
-        if (isDemoMode) {
-          // Graceful demo fallback if desktop browser denies GPS permission
-          setLiveRiderGps({ lat: 6.8218, lng: 3.9224, updatedAt: new Date().toISOString() });
-          notify('Using simulated Ijebu-Ode GPS position in Demo mode.', 'neutral');
-        } else {
-          setIsSharingGps(false);
-          notify('GPS permission blocked. Enable location access in your phone settings.', 'rose');
-        }
-      },
-      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
-    );
-  }, [isSharingGps, isDemoMode, rider, notify]);
+    startLiveGpsWatch(false);
+  }, [isSharingGps, rider?.isOnline, notify, startLiveGpsWatch]);
 
   const handleCopyPartnerLink = async (jobId: string, url: string) => {
     try {
@@ -729,19 +781,25 @@ export default function DispatchRiderPortalPage() {
       await new Promise((r) => setTimeout(r, 350));
       const nowIso = new Date().toISOString();
       if (action === 'accept') {
+        const activeGps = liveRiderGps || { lat: 6.8245, lng: 3.9088, updatedAt: nowIso };
+        setLiveRiderGps(activeGps);
+        setIsSharingGps(true);
         const claimed: DispatchJobItem = {
           ...job,
           assignedRiderId: rider.id,
           assignedRiderName: rider.fullName,
           dispatchStatus: 'accepted',
-          checkpointNote: 'Accepted · heading to brand studio',
+          riderLocation: activeGps,
+          checkpointNote: 'Accepted · heading to vendor for pickup',
           lastUpdated: nowIso,
         };
         setPoolJobs((p) => p.filter((x) => x.jobId !== job.jobId));
         setActiveJobs((p) => [claimed, ...p.filter((x) => x.jobId !== job.jobId)]);
         setDeliveryFilter('active');
-        notify(`Accepted ${job.orderNumber}! Head to ${job.vendorName}.`, 'emerald');
+        setDetailJobId(claimed.jobId);
+        notify(`Accepted ${job.orderNumber}! Follow the blue route to ${job.vendorName} for pickup.`, 'emerald');
       } else if (action === 'picked_up') {
+        const activeGps = liveRiderGps || { lat: 6.8199, lng: 3.9182, updatedAt: nowIso };
         setActiveJobs((p) =>
           p.map((x) =>
             x.jobId === job.jobId
@@ -749,6 +807,7 @@ export default function DispatchRiderPortalPage() {
                   ...x,
                   dispatchStatus: 'picked_up',
                   trackingStage: 3,
+                  riderLocation: activeGps,
                   waybillNumber: x.waybillNumber || `IR-DSP-${Math.floor(100000 + Math.random() * 900000)}`,
                   checkpointNote: 'Picked up · on the way to shopper',
                   lastUpdated: nowIso,
@@ -756,7 +815,7 @@ export default function DispatchRiderPortalPage() {
               : x
           )
         );
-        notify('Marked as picked up — shopper notified!', 'neutral');
+        notify('Picked up! Map now routes you straight to the shopper.', 'emerald');
       } else if (action === 'in_transit') {
         setActiveJobs((p) =>
           p.map((x) =>
@@ -840,6 +899,7 @@ export default function DispatchRiderPortalPage() {
           vendorKey: job.vendorKey,
           riderId: rider.id,
           action,
+          ...(liveRiderGps ? { lat: liveRiderGps.lat, lng: liveRiderGps.lng } : {}),
           ...(extra || {}),
         }),
       });
@@ -852,7 +912,11 @@ export default function DispatchRiderPortalPage() {
         }
         if (action === 'in_transit') setNoteInput('');
         if (action === 'add_interstate_partner') setShowInterstateForm(false);
-        if (action === 'accept') setDeliveryFilter('active');
+        if (action === 'accept') {
+          setDeliveryFilter('active');
+          setDetailJobId(job.jobId);
+          startLiveGpsWatch(true);
+        }
         await fetchLiveJobs(rider.id, true);
       } else {
         notify(data.error || 'Could not update delivery.', 'rose');
@@ -1551,6 +1615,42 @@ export default function DispatchRiderPortalPage() {
       {/* ===================================================================== */}
       <main className="flex-1 md:ml-64 pb-24 md:pb-12">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-6">
+          {/* Persistent Live GPS Status Banner (Always-On Rider Tracking for Admin, Brands & Shoppers) */}
+          {gpsPermissionBlocked ? (
+            <div className="p-3.5 rounded-2xl bg-amber-500/12 border border-amber-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-medium text-[var(--text-primary)]">
+                    GPS Location is Required for Live Dispatch Tracking
+                  </p>
+                  <p className="text-[11px] text-[var(--text-secondary)] font-light">
+                    Allow location access so the map routes you from your live position to the Vendor Pickup first, and lets Admin, Brands &amp; Shoppers track your run.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => startLiveGpsWatch(false)}
+                className="h-9 px-4 rounded-full bg-[var(--text-primary)] text-[var(--bg-primary)] text-[11px] font-medium shrink-0 cursor-pointer"
+              >
+                Enable GPS Now
+              </button>
+            </div>
+          ) : isSharingGps ? (
+            <div className="px-3.5 py-2 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between gap-2 text-[11px] text-emerald-700 dark:text-emerald-400">
+              <span className="inline-flex items-center gap-2">
+                <Radio className="h-3.5 w-3.5 animate-pulse shrink-0" />
+                <span>
+                  <strong>Live GPS Always On</strong> · Syncing route with Admin, Brands &amp; Shoppers
+                </span>
+              </span>
+              <span className="font-mono-luxury text-[10px] opacity-80 hidden sm:inline">
+                {liveRiderGps ? `${liveRiderGps.lat.toFixed(3)}, ${liveRiderGps.lng.toFixed(3)}` : 'Locating...'}
+              </span>
+            </div>
+          ) : null}
+
           {/* SECTION 1: HOME */}
           {navSection === 'home' && (
             <div className="space-y-6">
