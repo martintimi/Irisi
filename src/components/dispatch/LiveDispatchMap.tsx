@@ -21,10 +21,14 @@ import {
   Maximize2,
   Minimize2,
   X,
+  Plus,
+  Minus,
+  Layers,
 } from 'lucide-react';
 import {
   GeoPoint,
   ComputedRoadRoute,
+  NIGERIA_MAP_LABELS,
   resolveFallbackCoordinates,
   geocodeAddress,
   fetchRoadRoute,
@@ -54,28 +58,65 @@ export interface LiveDispatchMapProps {
   viewer?: 'rider' | 'shopper' | 'partner' | 'vendor' | 'admin';
 }
 
-// 100% free, keyless OpenStreetMap street tiles (detailed Nigerian streets & landmarks, zero API key ever required)
-const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-const ESRI_FALLBACK_TILES =
+type MapStyleMode = 'streets' | 'satellite' | 'osm';
+
+// 100% free, keyless map layers with rich Nigerian street, city & satellite detail
+const ESRI_STREETS =
   'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}';
+const ESRI_IMAGERY =
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+const ESRI_TRANSPORT_OVERLAY =
+  'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}';
+const ESRI_PLACES_OVERLAY =
+  'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}';
+const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+function shortPlaceText(address: string, fallbackCity?: string): string {
+  const raw = String(address || '').trim();
+  if (!raw) return fallbackCity || '';
+  const parts = raw
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length >= 2) {
+    const first = parts[0].length > 22 ? `${parts[0].slice(0, 21)}…` : parts[0];
+    return `${first}, ${parts[1]}`;
+  }
+  return raw.length > 26 ? `${raw.slice(0, 25)}…` : raw;
+}
+
+function escapeHtml(str: string): string {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
 function createPinIcon(
   kind: 'pickup' | 'dropoff' | 'rider',
   isDark: boolean,
-  opts?: { isActiveTarget?: boolean; riderTag?: string }
+  opts?: { isActiveTarget?: boolean; riderTag?: string; subtitle?: string }
 ) {
+  const sub = opts?.subtitle ? escapeHtml(opts.subtitle) : '';
+
   if (kind === 'pickup') {
     const active = opts?.isActiveTarget;
     const bg = active ? '#0284c7' : isDark ? '#fafafa' : '#09090b';
     const fg = active ? '#ffffff' : isDark ? '#09090b' : '#ffffff';
     return L.divIcon({
       className: 'irisi-map-pin',
-      iconSize: [86, 30],
-      iconAnchor: [43, 15],
-      html: `<div style="display:flex;align-items:center;justify-content:center;">
-        <div style="padding:3px 9px;border-radius:9999px;background:${bg};color:${fg};border:2.5px solid #ffffff;box-shadow:0 4px 12px rgba(0,0,0,0.3);font-size:10px;font-weight:700;letter-spacing:0.03em;white-space:nowrap;font-family:ui-sans-serif,system-ui,sans-serif;">
+      iconSize: [148, 46],
+      iconAnchor: [74, 23],
+      html: `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;">
+        <div style="padding:3px 9px;border-radius:9999px;background:${bg};color:${fg};border:2px solid #ffffff;box-shadow:0 4px 12px rgba(0,0,0,0.32);font-size:10px;font-weight:700;letter-spacing:0.03em;white-space:nowrap;font-family:ui-sans-serif,system-ui,sans-serif;">
           1. VENDOR
         </div>
+        ${
+          sub
+            ? `<span style="padding:1px 6px;border-radius:6px;background:rgba(255,255,255,0.92);color:#18181b;font-size:9px;font-weight:600;white-space:nowrap;max-width:144px;overflow:hidden;text-overflow:ellipsis;box-shadow:0 1px 4px rgba(0,0,0,0.22);font-family:ui-sans-serif,system-ui,sans-serif;">${sub}</span>`
+            : ''
+        }
       </div>`,
     });
   }
@@ -84,17 +125,22 @@ function createPinIcon(
     const active = opts?.isActiveTarget;
     return L.divIcon({
       className: 'irisi-map-pin',
-      iconSize: [84, 30],
-      iconAnchor: [42, 15],
-      html: `<div style="display:flex;align-items:center;justify-content:center;">
-        <div style="padding:3px 9px;border-radius:9999px;background:${active ? '#059669' : '#10b981'};color:#ffffff;border:2.5px solid #ffffff;box-shadow:0 4px 14px rgba(5,150,105,0.45);font-size:10px;font-weight:700;letter-spacing:0.03em;white-space:nowrap;font-family:ui-sans-serif,system-ui,sans-serif;">
+      iconSize: [148, 46],
+      iconAnchor: [74, 23],
+      html: `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;">
+        <div style="padding:3px 9px;border-radius:9999px;background:${active ? '#059669' : '#10b981'};color:#ffffff;border:2px solid #ffffff;box-shadow:0 4px 14px rgba(5,150,105,0.45);font-size:10px;font-weight:700;letter-spacing:0.03em;white-space:nowrap;font-family:ui-sans-serif,system-ui,sans-serif;">
           2. BUYER
         </div>
+        ${
+          sub
+            ? `<span style="padding:1px 6px;border-radius:6px;background:rgba(255,255,255,0.92);color:#065f46;font-size:9px;font-weight:600;white-space:nowrap;max-width:144px;overflow:hidden;text-overflow:ellipsis;box-shadow:0 1px 4px rgba(0,0,0,0.22);font-family:ui-sans-serif,system-ui,sans-serif;">${sub}</span>`
+            : ''
+        }
       </div>`,
     });
   }
 
-  const label = opts?.riderTag || 'RIDER';
+  const label = escapeHtml(opts?.riderTag || 'RIDER');
   return L.divIcon({
     className: 'irisi-map-pin',
     iconSize: [68, 44],
@@ -106,6 +152,26 @@ function createPinIcon(
       </div>
       <span style="padding:1px 6px;border-radius:9999px;background:#09090b;color:#ffffff;border:1.5px solid #ffffff;font-size:9px;font-weight:700;letter-spacing:0.05em;white-space:nowrap;font-family:ui-sans-serif,system-ui,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,0.3);">${label}</span>
     </div>`,
+  });
+}
+
+function createAreaLabelIcon(name: string, kind: 'city' | 'area', isSatellite: boolean, isDark: boolean) {
+  const safe = escapeHtml(name);
+  const textColor = isSatellite || isDark ? '#f4f4f5' : '#27272a';
+  const strokeShadow =
+    isSatellite || isDark
+      ? '0 1px 3px rgba(0,0,0,0.95), 0 0 6px rgba(0,0,0,0.85)'
+      : '0 0 4px rgba(255,255,255,0.95), 0 1px 2px rgba(255,255,255,0.95)';
+  const fontSize = kind === 'city' ? '11.5px' : '9.5px';
+  const weight = kind === 'city' ? '700' : '600';
+  const tracking = kind === 'city' ? '0.06em' : '0.02em';
+  const transform = kind === 'city' ? 'uppercase' : 'none';
+
+  return L.divIcon({
+    className: 'irisi-area-label',
+    iconSize: [120, 18],
+    iconAnchor: [60, 9],
+    html: `<div style="pointer-events:none;text-align:center;color:${textColor};font-size:${fontSize};font-weight:${weight};letter-spacing:${tracking};text-transform:${transform};text-shadow:${strokeShadow};white-space:nowrap;font-family:ui-sans-serif,system-ui,sans-serif;opacity:0.9;">${safe}</div>`,
   });
 }
 
@@ -121,7 +187,9 @@ interface LeafletCanvasProps {
   pickupPt: GeoPoint;
   dropoffPt: GeoPoint;
   pickupLabel: string;
+  pickupSubtitle: string;
   dropoffLabel: string;
+  dropoffSubtitle: string;
   riderGps: { lat: number; lng: number; updatedAt?: string } | null;
   riderTag: string;
   activeRoute: ComputedRoadRoute | null;
@@ -130,14 +198,18 @@ interface LeafletCanvasProps {
   hasLiveGps: boolean;
   status: string;
   isDark: boolean;
+  mapStyle: MapStyleMode;
   recenterSignal: number;
+  zoomSignal: { delta: number; seq: number };
 }
 
 function LeafletCanvas({
   pickupPt,
   dropoffPt,
   pickupLabel,
+  pickupSubtitle,
   dropoffLabel,
+  dropoffSubtitle,
   riderGps,
   riderTag,
   activeRoute,
@@ -146,19 +218,45 @@ function LeafletCanvas({
   hasLiveGps,
   status,
   isDark,
+  mapStyle,
   recenterSignal,
+  zoomSignal,
 }: LeafletCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const baseLayerGroupRef = useRef<L.LayerGroup | null>(null);
   const routeLayerGroupRef = useRef<L.LayerGroup | null>(null);
+  const labelsLayerGroupRef = useRef<L.LayerGroup | null>(null);
+
+  const renderAreaLabels = useCallback(() => {
+    const map = mapRef.current;
+    const labelsGroup = labelsLayerGroupRef.current;
+    if (!map || !labelsGroup) return;
+
+    labelsGroup.clearLayers();
+    const zoom = map.getZoom();
+    const bounds = map.getBounds().pad(0.15);
+    const isSat = mapStyle === 'satellite';
+
+    for (const item of NIGERIA_MAP_LABELS) {
+      if (item.kind === 'area' && zoom < 12) continue;
+      if (item.kind === 'city' && zoom < 7) continue;
+      if (!bounds.contains([item.lat, item.lng])) continue;
+
+      L.marker([item.lat, item.lng], {
+        icon: createAreaLabelIcon(item.name, item.kind, isSat, isDark),
+        interactive: false,
+        keyboard: false,
+        zIndexOffset: -50,
+      }).addTo(labelsGroup);
+    }
+  }, [mapStyle, isDark]);
 
   const fitBoundsNow = useCallback(() => {
     const map = mapRef.current;
     if (!map) return;
 
     const pts: Array<[number, number]> = [];
-
-    // Focus tightly on the active leg when rider GPS is active, while keeping all route context visible
     if (activeRoute?.coordinates?.length) {
       activeRoute.coordinates.forEach((c) => pts.push(c));
     }
@@ -172,7 +270,7 @@ function LeafletCanvas({
 
     if (pts.length >= 2) {
       const bounds = L.latLngBounds(pts);
-      map.fitBounds(bounds, { padding: [46, 46], maxZoom: 16, animate: true });
+      map.fitBounds(bounds, { padding: [52, 52], maxZoom: 16, animate: true });
     } else if (pts.length === 1) {
       map.setView(pts[0], 14, { animate: true });
     }
@@ -190,45 +288,76 @@ function LeafletCanvas({
       attributionControl: false,
     });
 
-    let switchedToFallback = false;
-    const tiles = L.tileLayer(OSM_TILES, { maxZoom: 19 });
-    tiles.on('tileerror', () => {
-      if (switchedToFallback || !mapRef.current) return;
-      switchedToFallback = true;
-      try {
-        mapRef.current.removeLayer(tiles);
-        L.tileLayer(ESRI_FALLBACK_TILES, { maxZoom: 18 }).addTo(mapRef.current);
-      } catch {}
-    });
-    tiles.addTo(map);
-
-    const group = L.layerGroup().addTo(map);
+    const baseGroup = L.layerGroup().addTo(map);
+    const labelsGroup = L.layerGroup().addTo(map);
+    const routeGroup = L.layerGroup().addTo(map);
 
     mapRef.current = map;
-    routeLayerGroupRef.current = group;
+    baseLayerGroupRef.current = baseGroup;
+    labelsLayerGroupRef.current = labelsGroup;
+    routeLayerGroupRef.current = routeGroup;
+
+    const onViewportChange = () => renderAreaLabels();
+    map.on('zoomend moveend', onViewportChange);
 
     const t1 = setTimeout(() => {
       try {
         map.invalidateSize();
+        renderAreaLabels();
       } catch {}
     }, 180);
     const t2 = setTimeout(() => {
       try {
         map.invalidateSize();
+        renderAreaLabels();
       } catch {}
     }, 520);
 
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
+      map.off('zoomend moveend', onViewportChange);
       map.remove();
       mapRef.current = null;
+      baseLayerGroupRef.current = null;
+      labelsLayerGroupRef.current = null;
       routeLayerGroupRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Draw markers and polylines whenever route / GPS changes
+  // Swap base tile layers cleanly when user switches Streets / Satellite / OSM
+  useEffect(() => {
+    const baseGroup = baseLayerGroupRef.current;
+    if (!baseGroup) return;
+
+    baseGroup.clearLayers();
+
+    if (mapStyle === 'satellite') {
+      L.tileLayer(ESRI_IMAGERY, { maxZoom: 19 }).addTo(baseGroup);
+      L.tileLayer(ESRI_TRANSPORT_OVERLAY, { maxZoom: 19, opacity: 0.9 }).addTo(baseGroup);
+      L.tileLayer(ESRI_PLACES_OVERLAY, { maxZoom: 19 }).addTo(baseGroup);
+    } else if (mapStyle === 'osm') {
+      L.tileLayer(OSM_TILES, { maxZoom: 19 }).addTo(baseGroup);
+    } else {
+      // Default: Esri World Street Map (rich commercial city, area & road names across Nigeria!)
+      let fellBack = false;
+      const streets = L.tileLayer(ESRI_STREETS, { maxZoom: 19 });
+      streets.on('tileerror', () => {
+        if (fellBack || !baseLayerGroupRef.current) return;
+        fellBack = true;
+        try {
+          baseLayerGroupRef.current.clearLayers();
+          L.tileLayer(OSM_TILES, { maxZoom: 19 }).addTo(baseLayerGroupRef.current);
+        } catch {}
+      });
+      streets.addTo(baseGroup);
+    }
+
+    renderAreaLabels();
+  }, [mapStyle, renderAreaLabels]);
+
+  // Draw route polylines & rich named pins whenever route / GPS changes
   useEffect(() => {
     const map = mapRef.current;
     const group = routeLayerGroupRef.current;
@@ -236,12 +365,12 @@ function LeafletCanvas({
 
     group.clearLayers();
 
-    // Secondary leg (dashed preview of upcoming Vendor -> Buyer leg OR completed Pickup -> Rider leg)
+    // Secondary leg (dashed preview of upcoming Vendor -> Buyer leg OR completed trail)
     if (secondaryRoute && secondaryRoute.coordinates.length > 1) {
       L.polyline(secondaryRoute.coordinates, {
-        color: isDark ? '#a1a1aa' : '#71717a',
+        color: mapStyle === 'satellite' ? '#e4e4e7' : isDark ? '#a1a1aa' : '#71717a',
         weight: 3.5,
-        opacity: 0.65,
+        opacity: 0.72,
         dashArray: '6 9',
         lineCap: 'round',
       }).addTo(group);
@@ -254,13 +383,12 @@ function LeafletCanvas({
           ? '#059669'
           : isHeadingToPickup && hasLiveGps
           ? '#0284c7'
-          : isDark
-          ? '#e6c367'
+          : mapStyle === 'satellite' || isDark
+          ? '#f59e0b'
           : '#09090b';
 
-      // Crisp halo behind the route line
       L.polyline(activeRoute.coordinates, {
-        color: isDark ? '#09090b' : '#ffffff',
+        color: mapStyle === 'satellite' ? '#09090b' : isDark ? '#09090b' : '#ffffff',
         weight: 9,
         opacity: 0.85,
         lineCap: 'round',
@@ -277,25 +405,31 @@ function LeafletCanvas({
       }).addTo(group);
     }
 
-    // Pin 1: Vendor Pickup
+    // Pin 1: Vendor Pickup (with street/area subtitle!)
     L.marker([pickupPt.lat, pickupPt.lng], {
-      icon: createPinIcon('pickup', isDark, { isActiveTarget: isHeadingToPickup }),
+      icon: createPinIcon('pickup', isDark, {
+        isActiveTarget: isHeadingToPickup,
+        subtitle: pickupSubtitle,
+      }),
       zIndexOffset: isHeadingToPickup ? 350 : 100,
     })
-      .bindTooltip(`<strong>1. Pickup (Vendor):</strong> ${pickupLabel}`, {
+      .bindTooltip(`<strong>1. Vendor Pickup:</strong> ${pickupLabel}`, {
         direction: 'top',
-        offset: [0, -14],
+        offset: [0, -22],
       })
       .addTo(group);
 
-    // Pin 2: Shopper Drop-Off
+    // Pin 2: Shopper Drop-Off (with street/area subtitle!)
     L.marker([dropoffPt.lat, dropoffPt.lng], {
-      icon: createPinIcon('dropoff', isDark, { isActiveTarget: !isHeadingToPickup && status !== 'delivered' }),
+      icon: createPinIcon('dropoff', isDark, {
+        isActiveTarget: !isHeadingToPickup && status !== 'delivered',
+        subtitle: dropoffSubtitle,
+      }),
       zIndexOffset: !isHeadingToPickup ? 350 : 100,
     })
-      .bindTooltip(`<strong>2. Drop-Off (Buyer):</strong> ${dropoffLabel}`, {
+      .bindTooltip(`<strong>2. Buyer Drop-Off:</strong> ${dropoffLabel}`, {
         direction: 'top',
-        offset: [0, -14],
+        offset: [0, -22],
       })
       .addTo(group);
 
@@ -313,6 +447,7 @@ function LeafletCanvas({
     }
 
     fitBoundsNow();
+    renderAreaLabels();
   }, [
     activeRoute,
     secondaryRoute,
@@ -321,19 +456,28 @@ function LeafletCanvas({
     riderGps,
     riderTag,
     isDark,
+    mapStyle,
     status,
     pickupLabel,
+    pickupSubtitle,
     dropoffLabel,
+    dropoffSubtitle,
     isHeadingToPickup,
     hasLiveGps,
     fitBoundsNow,
+    renderAreaLabels,
   ]);
 
   useEffect(() => {
-    if (recenterSignal > 0) {
-      fitBoundsNow();
-    }
+    if (recenterSignal > 0) fitBoundsNow();
   }, [recenterSignal, fitBoundsNow]);
+
+  useEffect(() => {
+    if (zoomSignal.seq > 0 && mapRef.current) {
+      const m = mapRef.current;
+      m.setZoom(m.getZoom() + zoomSignal.delta, { animate: true });
+    }
+  }, [zoomSignal]);
 
   return <div ref={containerRef} className="w-full h-full z-0" />;
 }
@@ -351,7 +495,7 @@ export default function LiveDispatchMap({
   riderGps = null,
   riderName = '',
   isDark = false,
-  heightClassName = 'h-[250px] sm:h-[300px]',
+  heightClassName = 'h-[260px] sm:h-[310px]',
   className = '',
   showControls = true,
   showDirectionsToggle = true,
@@ -370,16 +514,26 @@ export default function LiveDispatchMap({
   const [isCalculating, setIsCalculating] = useState(true);
   const [showSteps, setShowSteps] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [mapStyle, setMapStyle] = useState<MapStyleMode>('streets');
   const [recenterSignal, setRecenterSignal] = useState(0);
+  const [zoomSignal, setZoomSignal] = useState({ delta: 0, seq: 0 });
 
-  // Before pickup (unassigned / assigned / accepted), Step 1 is ALWAYS Rider -> Vendor Pickup!
-  // After pickup (picked_up / in_transit), Step 2 is Rider -> Shopper Drop-Off!
   const isHeadingToPickup =
     viewer !== 'partner' && (status === 'unassigned' || status === 'assigned' || status === 'accepted');
   const hasLiveGps = Boolean(riderGps && Number.isFinite(riderGps.lat) && Number.isFinite(riderGps.lng));
   const riderTag = viewer === 'rider' ? 'YOU' : riderName ? riderName.split(' ')[0].toUpperCase().slice(0, 8) : 'RIDER';
 
-  // Close fullscreen on Escape key & lock body scroll while fullscreen map is open
+  const pickupSubtitle = useMemo(() => shortPlaceText(pickupAddress, pickupCity), [pickupAddress, pickupCity]);
+  const dropoffSubtitle = useMemo(() => shortPlaceText(dropoffAddress, dropoffCity), [dropoffAddress, dropoffCity]);
+
+  const nextStreetBanner = useMemo(() => {
+    if (!activeRoute?.steps?.length) return null;
+    const namedStep =
+      activeRoute.steps.find((s) => s.roadName && s.maneuverType !== 'arrive') || activeRoute.steps[0];
+    if (!namedStep) return null;
+    return `${namedStep.instruction}${namedStep.distanceMeters > 0 ? ` · ${namedStep.distanceText}` : ''}`;
+  }, [activeRoute]);
+
   useEffect(() => {
     if (!isFullscreen) return;
     const prevOverflow = document.body.style.overflow;
@@ -394,7 +548,7 @@ export default function LiveDispatchMap({
     };
   }, [isFullscreen]);
 
-  // 1. Geocode pickup & dropoff addresses (instant city fallback -> async street refinement)
+  // Geocode pickup & dropoff addresses
   useEffect(() => {
     let cancelled = false;
     setPickupPt(resolveFallbackCoordinates(pickupAddress, pickupCity, pickupState));
@@ -416,7 +570,7 @@ export default function LiveDispatchMap({
     };
   }, [pickupAddress, pickupCity, pickupState, dropoffAddress, dropoffCity, dropoffState]);
 
-  // 2. Compute real OSRM driving route for the active stage!
+  // Compute real OSRM driving route for the active stage
   useEffect(() => {
     let cancelled = false;
     setIsCalculating(true);
@@ -428,7 +582,6 @@ export default function LiveDispatchMap({
           : null;
 
       if (gpsPoint && isHeadingToPickup) {
-        // STEP 1: Bold route from Rider Live GPS -> Vendor Pickup! Dashed preview from Vendor -> Buyer.
         const [toPickup, fullLeg] = await Promise.all([
           fetchRoadRoute(gpsPoint, pickupPt),
           fetchRoadRoute(pickupPt, dropoffPt),
@@ -439,7 +592,6 @@ export default function LiveDispatchMap({
           setIsCalculating(false);
         }
       } else if (gpsPoint && (status === 'picked_up' || status === 'in_transit')) {
-        // STEP 2: Bold route from Rider Live GPS -> Shopper Drop-Off! Dashed trail from Vendor -> Rider.
         const [toDropoff, doneLeg] = await Promise.all([
           fetchRoadRoute(gpsPoint, dropoffPt),
           fetchRoadRoute(pickupPt, gpsPoint),
@@ -450,7 +602,6 @@ export default function LiveDispatchMap({
           setIsCalculating(false);
         }
       } else {
-        // Fallback preview when rider GPS hasn't synced yet
         const fullLeg = await fetchRoadRoute(pickupPt, dropoffPt);
         if (!cancelled) {
           setActiveRoute(fullLeg);
@@ -501,17 +652,27 @@ export default function LiveDispatchMap({
   const activeTargetLabel = isHeadingToPickup ? pickupLabel : dropoffLabel;
   const activeTargetAddress = isHeadingToPickup ? pickupAddress : dropoffAddress;
 
+  const cycleMapStyle = () => {
+    setMapStyle((prev) => (prev === 'streets' ? 'satellite' : prev === 'satellite' ? 'osm' : 'streets'));
+  };
+
+  const mapStyleLabel = mapStyle === 'streets' ? 'Map' : mapStyle === 'satellite' ? 'Satellite' : 'OSM';
+
+  // Never invert real satellite imagery in Dark Mode!
+  const tileFilterClass =
+    mapStyle === 'satellite' ? 'irisi-map-satellite' : isDark ? 'irisi-map-dark' : 'irisi-map-light';
+
   const renderMapViewport = (fullMode: boolean) => (
     <div
-      className={`relative isolate z-0 w-full ${
-        fullMode ? 'flex-1 min-h-0' : heightClassName
-      } ${isDark ? 'irisi-map-dark' : 'irisi-map-light'}`}
+      className={`relative isolate z-0 w-full ${fullMode ? 'flex-1 min-h-0' : heightClassName} ${tileFilterClass}`}
     >
       <LeafletCanvas
         pickupPt={pickupPt}
         dropoffPt={dropoffPt}
         pickupLabel={pickupLabel}
+        pickupSubtitle={pickupSubtitle}
         dropoffLabel={dropoffLabel}
+        dropoffSubtitle={dropoffSubtitle}
         riderGps={riderGps}
         riderTag={riderTag}
         activeRoute={activeRoute}
@@ -520,11 +681,13 @@ export default function LiveDispatchMap({
         hasLiveGps={hasLiveGps}
         status={status}
         isDark={isDark}
+        mapStyle={mapStyle}
         recenterSignal={recenterSignal}
+        zoomSignal={zoomSignal}
       />
 
       {/* Top-Left Real Distance + Active Stage Pill */}
-      <div className="absolute top-3 left-3 z-[450] flex items-center gap-2 flex-wrap max-w-[calc(100%-104px)] pointer-events-none">
+      <div className="absolute top-3 left-3 z-[450] flex items-center gap-1.5 flex-wrap max-w-[calc(100%-130px)] pointer-events-none">
         <div className="px-3 py-1.5 rounded-full bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] shadow-sm flex items-center gap-2 text-[11px]">
           <span
             className={`h-2 w-2 rounded-full shrink-0 ${phaseBadge.dot} ${
@@ -556,68 +719,76 @@ export default function LiveDispatchMap({
         )}
       </div>
 
-      {/* Top-Right Controls: Recenter + Full Screen Expand / Exit */}
-      <div className="absolute top-3 right-3 z-[450] flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setRecenterSignal((n) => n + 1)}
-          title="Recenter map"
-          className="h-9 w-9 rounded-full bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] shadow-sm text-[var(--text-primary)] flex items-center justify-center hover:scale-105 transition-transform cursor-pointer"
-        >
-          <LocateFixed className="h-4 w-4" />
-        </button>
+      {/* Top-Right Controls: Layer Switcher (Map / Satellite / OSM), Full Screen, Recenter & Zoom */}
+      <div className="absolute top-3 right-3 z-[450] flex flex-col items-end gap-1.5">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={cycleMapStyle}
+            title="Switch Map / Satellite / OSM view"
+            className="h-9 px-2.5 rounded-full bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] shadow-sm text-[var(--text-primary)] flex items-center justify-center gap-1 hover:scale-105 transition-transform cursor-pointer text-[11px] font-medium"
+          >
+            <Layers className="h-3.5 w-3.5 text-[var(--gold-accent)]" />
+            <span>{mapStyleLabel}</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setIsFullscreen((f) => !f)}
-          title={fullMode ? 'Exit Full Screen' : 'View Full Screen Map'}
-          className="h-9 px-2.5 sm:px-3 rounded-full bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] shadow-sm text-[var(--text-primary)] flex items-center justify-center gap-1.5 hover:scale-105 transition-transform cursor-pointer text-[11px] font-medium"
-        >
-          {fullMode ? (
-            <>
-              <Minimize2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Close</span>
-            </>
-          ) : (
-            <>
-              <Maximize2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Full Screen</span>
-            </>
-          )}
-        </button>
+          <button
+            type="button"
+            onClick={() => setIsFullscreen((f) => !f)}
+            title={fullMode ? 'Exit Full Screen' : 'View Full Screen Map'}
+            className="h-9 px-2.5 sm:px-3 rounded-full bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] shadow-sm text-[var(--text-primary)] flex items-center justify-center gap-1.5 hover:scale-105 transition-transform cursor-pointer text-[11px] font-medium"
+          >
+            {fullMode ? (
+              <>
+                <Minimize2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Close</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Full Screen</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* Zoom + / - and Recenter vertical stack */}
+        <div className="flex flex-col rounded-full bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] shadow-sm overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setZoomSignal((z) => ({ delta: 1, seq: z.seq + 1 }))}
+            title="Zoom in"
+            className="h-8 w-8 text-[var(--text-primary)] flex items-center justify-center hover:bg-[var(--bg-secondary)] cursor-pointer border-b border-[var(--border-subtle)]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoomSignal((z) => ({ delta: -1, seq: z.seq + 1 }))}
+            title="Zoom out"
+            className="h-8 w-8 text-[var(--text-primary)] flex items-center justify-center hover:bg-[var(--bg-secondary)] cursor-pointer border-b border-[var(--border-subtle)]"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setRecenterSignal((n) => n + 1)}
+            title="Recenter route"
+            className="h-8 w-8 text-[var(--text-primary)] flex items-center justify-center hover:bg-[var(--bg-secondary)] cursor-pointer"
+          >
+            <LocateFixed className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
-      {/* Bottom-Left Crystal-Clear Stage Legend */}
-      <div className="absolute bottom-2.5 left-3 z-[450] pointer-events-none flex items-center gap-1.5 flex-wrap max-w-[calc(100%-24px)] text-[10px] px-2.5 py-1 rounded-full bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] text-[var(--text-secondary)] shadow-sm">
-        {hasLiveGps && isHeadingToPickup && (
-          <>
-            <span className="inline-flex items-center gap-1 font-medium text-[var(--text-primary)]">
-              <span className="h-2 w-2 rounded-full bg-[#c4972e]" />
-              <span>{viewer === 'rider' ? 'You' : 'Rider'}</span>
-            </span>
-            <span className="text-sky-600 font-bold">→</span>
-          </>
+      {/* Bottom-Left Live Road Street Guidance Pill */}
+      <div className="absolute bottom-2.5 left-3 z-[450] pointer-events-none flex flex-col items-start gap-1 max-w-[calc(100%-56px)]">
+        {nextStreetBanner && status !== 'delivered' && (
+          <div className="px-2.5 py-1 rounded-xl bg-[var(--text-primary)]/90 text-[var(--bg-primary)] backdrop-blur-md shadow-sm text-[10.5px] font-medium flex items-center gap-1.5 max-w-full">
+            <CornerUpRight className="h-3 w-3 shrink-0 text-[var(--gold-accent)]" />
+            <span className="truncate">{nextStreetBanner}</span>
+          </div>
         )}
-        <span className="inline-flex items-center gap-1">
-          <span className={`h-2 w-2 rounded-full ${isHeadingToPickup ? 'bg-sky-600' : 'bg-[var(--text-primary)]'}`} />
-          <span className="truncate max-w-[95px]">1. {pickupCity || 'Vendor'}</span>
-        </span>
-        {hasLiveGps && !isHeadingToPickup && status !== 'delivered' ? (
-          <>
-            <span className="text-[var(--text-muted)]">→</span>
-            <span className="inline-flex items-center gap-1 font-medium text-[var(--text-primary)]">
-              <span className="h-2 w-2 rounded-full bg-[#c4972e]" />
-              <span>{viewer === 'rider' ? 'You' : 'Rider'}</span>
-            </span>
-            <span className="text-[var(--text-primary)] font-bold">→</span>
-          </>
-        ) : (
-          <span className="text-[var(--text-muted)]">→</span>
-        )}
-        <span className="inline-flex items-center gap-1">
-          <span className="h-2 w-2 rounded-full bg-emerald-600" />
-          <span className="truncate max-w-[95px]">2. {dropoffCity || 'Buyer'}</span>
-        </span>
       </div>
     </div>
   );
@@ -752,7 +923,7 @@ export default function LiveDispatchMap({
             <span>Map is open in Full Screen</span>
           </div>
         )}
-        {(showControls || !isFullscreen) && showControls && renderControlsBar(false)}
+        {showControls && renderControlsBar(false)}
       </div>
 
       {/* True In-App Full-Screen Map Overlay via Portal (Works on iOS Safari, Android & Desktop!) */}

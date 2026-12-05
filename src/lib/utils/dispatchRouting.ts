@@ -24,6 +24,62 @@ export interface ComputedRoadRoute {
   isFallbackLine: boolean;
 }
 
+export interface MapAreaLabel {
+  name: string;
+  lat: number;
+  lng: number;
+  kind: 'city' | 'area';
+}
+
+// Crisp Nigerian city & neighborhood labels rendered cleanly on the live map so riders always see local areas clearly
+export const NIGERIA_MAP_LABELS: MapAreaLabel[] = [
+  // Ijebu-Ode & Ogun Local Areas
+  { name: 'Ijebu-Ode', lat: 6.8194, lng: 3.9173, kind: 'city' },
+  { name: 'Folagbade', lat: 6.8204, lng: 3.9168, kind: 'area' },
+  { name: 'GRA / Awujale', lat: 6.8292, lng: 3.9295, kind: 'area' },
+  { name: 'Ondo Road', lat: 6.8138, lng: 3.9315, kind: 'area' },
+  { name: 'Igbeba', lat: 6.8355, lng: 3.9235, kind: 'area' },
+  { name: 'Itantebo', lat: 6.8246, lng: 3.9082, kind: 'area' },
+  { name: 'Oke-Owa', lat: 6.8095, lng: 3.9012, kind: 'area' },
+  { name: 'New Market', lat: 6.8152, lng: 3.9195, kind: 'area' },
+  { name: 'Ejinrin Rd', lat: 6.8112, lng: 3.9154, kind: 'area' },
+  { name: 'Ijagun / TASUED', lat: 6.7875, lng: 3.9041, kind: 'area' },
+  { name: 'Sagamu', lat: 6.8485, lng: 3.6463, kind: 'city' },
+  { name: 'Ijebu-Igbo', lat: 6.9722, lng: 3.9994, kind: 'city' },
+  { name: 'Ago-Iwoye', lat: 6.9422, lng: 3.9228, kind: 'city' },
+  { name: 'Abeokuta', lat: 7.1475, lng: 3.3619, kind: 'city' },
+  { name: 'Oke-Ilewo', lat: 7.1394, lng: 3.3372, kind: 'area' },
+  { name: 'Mowe / Ibafo', lat: 6.8094, lng: 3.4384, kind: 'area' },
+
+  // Lagos Metro
+  { name: 'Lagos', lat: 6.5244, lng: 3.3792, kind: 'city' },
+  { name: 'Ikeja', lat: 6.6018, lng: 3.3515, kind: 'area' },
+  { name: 'Lekki Phase 1', lat: 6.4474, lng: 3.4723, kind: 'area' },
+  { name: 'Victoria Island', lat: 6.4281, lng: 3.4219, kind: 'area' },
+  { name: 'Ikoyi', lat: 6.4549, lng: 3.4346, kind: 'area' },
+  { name: 'Ajah', lat: 6.4698, lng: 3.5852, kind: 'area' },
+  { name: 'Yaba', lat: 6.5095, lng: 3.3711, kind: 'area' },
+  { name: 'Surulere', lat: 6.4972, lng: 3.3569, kind: 'area' },
+  { name: 'Gbagada', lat: 6.5569, lng: 3.3869, kind: 'area' },
+  { name: 'Ikorodu', lat: 6.6194, lng: 3.5105, kind: 'area' },
+  { name: 'Epe', lat: 6.5841, lng: 3.9834, kind: 'city' },
+
+  // Major Nigerian Cities
+  { name: 'Ibadan', lat: 7.3775, lng: 3.947, kind: 'city' },
+  { name: 'Bodija', lat: 7.4209, lng: 3.9082, kind: 'area' },
+  { name: 'Abuja', lat: 9.0765, lng: 7.3986, kind: 'city' },
+  { name: 'Wuse II', lat: 9.0778, lng: 7.4756, kind: 'area' },
+  { name: 'Maitama', lat: 9.0882, lng: 7.4934, kind: 'area' },
+  { name: 'Port Harcourt', lat: 4.8156, lng: 7.0498, kind: 'city' },
+  { name: 'Benin City', lat: 6.335, lng: 5.6037, kind: 'city' },
+  { name: 'Enugu', lat: 6.4584, lng: 7.5464, kind: 'city' },
+  { name: 'Akure', lat: 7.2571, lng: 5.2058, kind: 'city' },
+  { name: 'Osogbo', lat: 7.7827, lng: 4.5418, kind: 'city' },
+  { name: 'Ilorin', lat: 8.4966, lng: 4.5421, kind: 'city' },
+  { name: 'Kano', lat: 12.0022, lng: 8.592, kind: 'city' },
+  { name: 'Kaduna', lat: 10.5105, lng: 7.4165, kind: 'city' },
+];
+
 // Accurate Nigerian city & neighborhood reference coordinates (instant fallback + zero blank maps)
 const NIGERIA_PLACES: Array<{ keys: string[]; lat: number; lng: number; label: string }> = [
   // Ogun State & Ijebu Hub (High-resolution local areas!)
