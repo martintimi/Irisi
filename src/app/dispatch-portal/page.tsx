@@ -478,17 +478,15 @@ export default function DispatchRiderPortalPage() {
 
   const startLiveGpsWatch = useCallback(
     (silent = true) => {
-      if (isDemoMode) {
-        setGpsPermissionBlocked(false);
-        setIsSharingGps(true);
-        setLiveRiderGps((prev) => prev || { lat: 6.8245, lng: 3.9088, updatedAt: new Date().toISOString() });
-        if (!silent) notify('Live GPS active — routing from your location to Vendor Pickup.', 'emerald');
-        return;
-      }
-
       if (typeof navigator === 'undefined' || !navigator.geolocation) {
-        setGpsPermissionBlocked(true);
-        if (!silent) notify('Location / GPS is not supported by this browser.', 'rose');
+        if (isDemoMode) {
+          setGpsPermissionBlocked(false);
+          setIsSharingGps(true);
+          setLiveRiderGps((prev) => prev || { lat: 6.8245, lng: 3.9088, updatedAt: new Date().toISOString() });
+        } else {
+          setGpsPermissionBlocked(true);
+          if (!silent) notify('Location / GPS is not supported by this browser.', 'rose');
+        }
         return;
       }
 
@@ -500,6 +498,7 @@ export default function DispatchRiderPortalPage() {
       setGpsPermissionBlocked(false);
       setIsSharingGps(true);
 
+      // ALWAYS read the user's REAL device GPS first (even in Demo Mode!) so their real town (e.g. Ilese) shows accurately!
       gpsWatchRef.current = navigator.geolocation.watchPosition(
         (pos) => {
           const coords = {
@@ -510,16 +509,28 @@ export default function DispatchRiderPortalPage() {
           setGpsPermissionBlocked(false);
           setIsSharingGps(true);
           setLiveRiderGps(coords);
-          syncGpsToBackend(coords, false);
-        },
-        () => {
-          setIsSharingGps(false);
-          setGpsPermissionBlocked(true);
-          if (!silent) {
-            notify('Location permission is blocked. Allow GPS in your browser settings for live tracking.', 'rose');
+          if (!isDemoMode) {
+            syncGpsToBackend(coords, false);
           }
         },
-        { enableHighAccuracy: true, maximumAge: 8000, timeout: 15000 }
+        () => {
+          if (isDemoMode) {
+            // Only use simulated coordinates in Demo Mode if browser GPS permission is denied
+            setLiveRiderGps((prev) => prev || { lat: 6.8245, lng: 3.9088, updatedAt: new Date().toISOString() });
+            setIsSharingGps(true);
+            setGpsPermissionBlocked(true);
+            if (!silent) {
+              notify('Allow browser Location permission to see your exact live GPS spot on the map.', 'neutral');
+            }
+          } else {
+            setIsSharingGps(false);
+            setGpsPermissionBlocked(true);
+            if (!silent) {
+              notify('Location permission is blocked. Allow GPS in your browser settings for live tracking.', 'rose');
+            }
+          }
+        },
+        { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
       );
     },
     [isDemoMode, notify, syncGpsToBackend]

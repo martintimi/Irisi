@@ -502,7 +502,7 @@ h1, h2, h3, h4, h5, h6 {
   background: #f4f4f6;
 }
 .irisi-map-light .leaflet-tile-pane {
-  filter: saturate(0.95) contrast(1.03);
+  filter: saturate(0.62) contrast(1.04) brightness(1.03);
 }
 .irisi-map-dark .leaflet-container {
   background: #0d0d10;

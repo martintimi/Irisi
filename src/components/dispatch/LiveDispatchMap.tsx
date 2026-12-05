@@ -58,18 +58,43 @@ export interface LiveDispatchMapProps {
   viewer?: 'rider' | 'shopper' | 'partner' | 'vendor' | 'admin';
 }
 
-type MapStyleMode = 'streets' | 'satellite' | 'osm';
+type MapStyleMode = 'map' | 'satellite';
 
-// 100% free, keyless map layers with rich Nigerian street, city & satellite detail
-const ESRI_STREETS =
-  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}';
+const GOOGLE_MAPS_API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || '';
+
+// Official keyless OpenStreetMap street tiles (clean white/gray — NO yellow beige tint!) + Esri Satellite Hybrid
+const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const ESRI_IMAGERY =
   'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 const ESRI_TRANSPORT_OVERLAY =
   'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}';
 const ESRI_PLACES_OVERLAY =
   'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}';
-const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+let googleMapsScriptPromise: Promise<boolean> | null = null;
+function loadGoogleMapsSdk(apiKey: string): Promise<boolean> {
+  if (typeof window === 'undefined' || !apiKey) return Promise.resolve(false);
+  if ((window as any).google?.maps) return Promise.resolve(true);
+  if (googleMapsScriptPromise) return googleMapsScriptPromise;
+
+  googleMapsScriptPromise = new Promise((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>('script[data-irisi-gmaps="1"]');
+    if (existing) {
+      existing.addEventListener('load', () => resolve(Boolean((window as any).google?.maps)));
+      existing.addEventListener('error', () => resolve(false));
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&v=weekly`;
+    script.async = true;
+    script.defer = true;
+    script.dataset.irisiGmaps = '1';
+    script.onload = () => resolve(Boolean((window as any).google?.maps));
+    script.onerror = () => resolve(false);
+    document.head.appendChild(script);
+  });
+  return googleMapsScriptPromise;
+}
 
 function shortPlaceText(address: string, fallbackCity?: string): string {
   const raw = String(address || '').trim();
@@ -337,21 +362,9 @@ function LeafletCanvas({
       L.tileLayer(ESRI_IMAGERY, { maxZoom: 19 }).addTo(baseGroup);
       L.tileLayer(ESRI_TRANSPORT_OVERLAY, { maxZoom: 19, opacity: 0.9 }).addTo(baseGroup);
       L.tileLayer(ESRI_PLACES_OVERLAY, { maxZoom: 19 }).addTo(baseGroup);
-    } else if (mapStyle === 'osm') {
-      L.tileLayer(OSM_TILES, { maxZoom: 19 }).addTo(baseGroup);
     } else {
-      // Default: Esri World Street Map (rich commercial city, area & road names across Nigeria!)
-      let fellBack = false;
-      const streets = L.tileLayer(ESRI_STREETS, { maxZoom: 19 });
-      streets.on('tileerror', () => {
-        if (fellBack || !baseLayerGroupRef.current) return;
-        fellBack = true;
-        try {
-          baseLayerGroupRef.current.clearLayers();
-          L.tileLayer(OSM_TILES, { maxZoom: 19 }).addTo(baseLayerGroupRef.current);
-        } catch {}
-      });
-      streets.addTo(baseGroup);
+      // Crisp clean OpenStreetMap street tiles (clean white/cool-gray editorial tone — no yellow tint!)
+      L.tileLayer(OSM_TILES, { maxZoom: 19 }).addTo(baseGroup);
     }
 
     renderAreaLabels();
@@ -482,6 +495,197 @@ function LeafletCanvas({
   return <div ref={containerRef} className="w-full h-full z-0" />;
 }
 
+// Native Google Maps Canvas — automatically used whenever NEXT_PUBLIC_GOOGLE_MAPS_API_KEY is configured!
+function GoogleMapsCanvas({
+  pickupPt,
+  dropoffPt,
+  pickupLabel,
+  dropoffLabel,
+  riderGps,
+  riderTag,
+  activeRoute,
+  secondaryRoute,
+  isHeadingToPickup,
+  hasLiveGps,
+  status,
+  mapStyle,
+  recenterSignal,
+  zoomSignal,
+}: LeafletCanvasProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const gmapRef = useRef<any>(null);
+  const overlaysRef = useRef<any[]>([]);
+
+  const fitBoundsNow = useCallback(() => {
+    const map = gmapRef.current;
+    const gm = (window as any).google?.maps;
+    if (!map || !gm) return;
+
+    const bounds = new gm.LatLngBounds();
+    let count = 0;
+    if (activeRoute?.coordinates?.length) {
+      activeRoute.coordinates.forEach(([lat, lng]) => {
+        bounds.extend({ lat, lng });
+        count++;
+      });
+    }
+    if (hasLiveGps && riderGps) {
+      bounds.extend({ lat: riderGps.lat, lng: riderGps.lng });
+      count++;
+    }
+    bounds.extend({ lat: pickupPt.lat, lng: pickupPt.lng });
+    count++;
+    if (!isHeadingToPickup || !hasLiveGps) {
+      bounds.extend({ lat: dropoffPt.lat, lng: dropoffPt.lng });
+      count++;
+    }
+    if (count >= 2) {
+      map.fitBounds(bounds, { top: 56, right: 56, bottom: 56, left: 56 });
+    } else {
+      map.setCenter({ lat: pickupPt.lat, lng: pickupPt.lng });
+      map.setZoom(15);
+    }
+  }, [activeRoute, hasLiveGps, riderGps, pickupPt, dropoffPt, isHeadingToPickup]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    const gm = (window as any).google?.maps;
+    if (!el || !gm || gmapRef.current) return;
+
+    gmapRef.current = new gm.Map(el, {
+      center: { lat: pickupPt.lat, lng: pickupPt.lng },
+      zoom: 14,
+      disableDefaultUI: true,
+      gestureHandling: 'greedy',
+      mapTypeId: mapStyle === 'satellite' ? 'hybrid' : 'roadmap',
+    });
+
+    return () => {
+      overlaysRef.current.forEach((o) => {
+        try {
+          o.setMap(null);
+        } catch {}
+      });
+      overlaysRef.current = [];
+      gmapRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (gmapRef.current) {
+      gmapRef.current.setMapTypeId(mapStyle === 'satellite' ? 'hybrid' : 'roadmap');
+    }
+  }, [mapStyle]);
+
+  useEffect(() => {
+    const map = gmapRef.current;
+    const gm = (window as any).google?.maps;
+    if (!map || !gm) return;
+
+    overlaysRef.current.forEach((o) => {
+      try {
+        o.setMap(null);
+      } catch {}
+    });
+    overlaysRef.current = [];
+
+    if (secondaryRoute && secondaryRoute.coordinates.length > 1) {
+      const dashed = new gm.Polyline({
+        path: secondaryRoute.coordinates.map(([lat, lng]) => ({ lat, lng })),
+        strokeOpacity: 0,
+        icons: [
+          {
+            icon: { path: 'M 0,-1 0,1', strokeOpacity: 0.75, scale: 3, strokeColor: '#71717a' },
+            offset: '0',
+            repeat: '14px',
+          },
+        ],
+        map,
+      });
+      overlaysRef.current.push(dashed);
+    }
+
+    if (activeRoute && activeRoute.coordinates.length > 1) {
+      const mainColor =
+        status === 'delivered' ? '#059669' : isHeadingToPickup && hasLiveGps ? '#0284c7' : '#09090b';
+      const line = new gm.Polyline({
+        path: activeRoute.coordinates.map(([lat, lng]) => ({ lat, lng })),
+        strokeColor: mainColor,
+        strokeOpacity: 0.96,
+        strokeWeight: 5,
+        map,
+      });
+      overlaysRef.current.push(line);
+    }
+
+    const vendorMarker = new gm.Marker({
+      position: { lat: pickupPt.lat, lng: pickupPt.lng },
+      map,
+      title: `1. Vendor Pickup: ${pickupLabel}`,
+      label: { text: '1. VENDOR', color: '#ffffff', fontWeight: '700', fontSize: '10px' },
+      icon: {
+        path: gm.SymbolPath.CIRCLE,
+        scale: 13,
+        fillColor: isHeadingToPickup ? '#0284c7' : '#09090b',
+        fillOpacity: 1,
+        strokeColor: '#ffffff',
+        strokeWeight: 2.5,
+      },
+    });
+    overlaysRef.current.push(vendorMarker);
+
+    const buyerMarker = new gm.Marker({
+      position: { lat: dropoffPt.lat, lng: dropoffPt.lng },
+      map,
+      title: `2. Buyer Drop-Off: ${dropoffLabel}`,
+      label: { text: '2. BUYER', color: '#ffffff', fontWeight: '700', fontSize: '10px' },
+      icon: {
+        path: gm.SymbolPath.CIRCLE,
+        scale: 13,
+        fillColor: '#059669',
+        fillOpacity: 1,
+        strokeColor: '#ffffff',
+        strokeWeight: 2.5,
+      },
+    });
+    overlaysRef.current.push(buyerMarker);
+
+    if (hasLiveGps && riderGps) {
+      const riderMarker = new gm.Marker({
+        position: { lat: riderGps.lat, lng: riderGps.lng },
+        map,
+        zIndex: 999,
+        title: riderTag === 'YOU' ? 'Your Live Location' : `${riderTag} (Live GPS)`,
+        label: { text: riderTag, color: '#ffffff', fontWeight: '700', fontSize: '9px' },
+        icon: {
+          path: gm.SymbolPath.CIRCLE,
+          scale: 12,
+          fillColor: '#c4972e',
+          fillOpacity: 1,
+          strokeColor: '#ffffff',
+          strokeWeight: 3,
+        },
+      });
+      overlaysRef.current.push(riderMarker);
+    }
+
+    fitBoundsNow();
+  }, [activeRoute, secondaryRoute, pickupPt, dropoffPt, riderGps, riderTag, status, pickupLabel, dropoffLabel, isHeadingToPickup, hasLiveGps, fitBoundsNow]);
+
+  useEffect(() => {
+    if (recenterSignal > 0) fitBoundsNow();
+  }, [recenterSignal, fitBoundsNow]);
+
+  useEffect(() => {
+    if (zoomSignal.seq > 0 && gmapRef.current) {
+      gmapRef.current.setZoom((gmapRef.current.getZoom() || 14) + zoomSignal.delta);
+    }
+  }, [zoomSignal]);
+
+  return <div ref={containerRef} className="w-full h-full z-0" />;
+}
+
 export default function LiveDispatchMap({
   pickupAddress,
   pickupCity = '',
@@ -514,9 +718,21 @@ export default function LiveDispatchMap({
   const [isCalculating, setIsCalculating] = useState(true);
   const [showSteps, setShowSteps] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [mapStyle, setMapStyle] = useState<MapStyleMode>('streets');
+  const [mapStyle, setMapStyle] = useState<MapStyleMode>('map');
+  const [useGoogleMaps, setUseGoogleMaps] = useState(false);
   const [recenterSignal, setRecenterSignal] = useState(0);
   const [zoomSignal, setZoomSignal] = useState({ delta: 0, seq: 0 });
+
+  useEffect(() => {
+    if (!GOOGLE_MAPS_API_KEY) return;
+    let active = true;
+    loadGoogleMapsSdk(GOOGLE_MAPS_API_KEY).then((ok) => {
+      if (active && ok) setUseGoogleMaps(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const isHeadingToPickup =
     viewer !== 'partner' && (status === 'unassigned' || status === 'assigned' || status === 'accepted');
@@ -653,20 +869,26 @@ export default function LiveDispatchMap({
   const activeTargetAddress = isHeadingToPickup ? pickupAddress : dropoffAddress;
 
   const cycleMapStyle = () => {
-    setMapStyle((prev) => (prev === 'streets' ? 'satellite' : prev === 'satellite' ? 'osm' : 'streets'));
+    setMapStyle((prev) => (prev === 'map' ? 'satellite' : 'map'));
   };
 
-  const mapStyleLabel = mapStyle === 'streets' ? 'Map' : mapStyle === 'satellite' ? 'Satellite' : 'OSM';
+  const mapStyleLabel = mapStyle === 'satellite' ? 'Satellite' : useGoogleMaps ? 'Google' : 'Map';
 
-  // Never invert real satellite imagery in Dark Mode!
+  // Never invert real satellite imagery or native Google Maps!
   const tileFilterClass =
-    mapStyle === 'satellite' ? 'irisi-map-satellite' : isDark ? 'irisi-map-dark' : 'irisi-map-light';
+    useGoogleMaps || mapStyle === 'satellite'
+      ? 'irisi-map-satellite'
+      : isDark
+      ? 'irisi-map-dark'
+      : 'irisi-map-light';
+
+  const MapCanvasComponent = useGoogleMaps ? GoogleMapsCanvas : LeafletCanvas;
 
   const renderMapViewport = (fullMode: boolean) => (
     <div
       className={`relative isolate z-0 w-full ${fullMode ? 'flex-1 min-h-0' : heightClassName} ${tileFilterClass}`}
     >
-      <LeafletCanvas
+      <MapCanvasComponent
         pickupPt={pickupPt}
         dropoffPt={dropoffPt}
         pickupLabel={pickupLabel}

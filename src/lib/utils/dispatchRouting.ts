@@ -33,8 +33,15 @@ export interface MapAreaLabel {
 
 // Crisp Nigerian city & neighborhood labels rendered cleanly on the live map so riders always see local areas clearly
 export const NIGERIA_MAP_LABELS: MapAreaLabel[] = [
-  // Ijebu-Ode & Ogun Local Areas
+  // Ijebu-Ode & Ogun Local Areas / Towns
   { name: 'Ijebu-Ode', lat: 6.8194, lng: 3.9173, kind: 'city' },
+  { name: 'Ilese', lat: 6.7995, lng: 3.9495, kind: 'city' },
+  { name: 'Ijebu-Imushin', lat: 6.7945, lng: 3.9875, kind: 'city' },
+  { name: 'Ijebu-Ife', lat: 6.7745, lng: 4.0278, kind: 'city' },
+  { name: 'Odogbolu', lat: 6.8358, lng: 3.7675, kind: 'city' },
+  { name: 'Ikenne', lat: 6.8698, lng: 3.7152, kind: 'city' },
+  { name: 'Ilishan-Remo', lat: 6.8935, lng: 3.7115, kind: 'city' },
+  { name: 'Iperu', lat: 6.9102, lng: 3.6655, kind: 'city' },
   { name: 'Folagbade', lat: 6.8204, lng: 3.9168, kind: 'area' },
   { name: 'GRA / Awujale', lat: 6.8292, lng: 3.9295, kind: 'area' },
   { name: 'Ondo Road', lat: 6.8138, lng: 3.9315, kind: 'area' },
@@ -44,6 +51,7 @@ export const NIGERIA_MAP_LABELS: MapAreaLabel[] = [
   { name: 'New Market', lat: 6.8152, lng: 3.9195, kind: 'area' },
   { name: 'Ejinrin Rd', lat: 6.8112, lng: 3.9154, kind: 'area' },
   { name: 'Ijagun / TASUED', lat: 6.7875, lng: 3.9041, kind: 'area' },
+  { name: 'Imodi / Imosan', lat: 6.8042, lng: 3.8785, kind: 'area' },
   { name: 'Sagamu', lat: 6.8485, lng: 3.6463, kind: 'city' },
   { name: 'Ijebu-Igbo', lat: 6.9722, lng: 3.9994, kind: 'city' },
   { name: 'Ago-Iwoye', lat: 6.9422, lng: 3.9228, kind: 'city' },
@@ -87,6 +95,10 @@ const NIGERIA_PLACES: Array<{ keys: string[]; lat: number; lng: number; label: s
   { keys: ['awujale', 'gra quarter', 'ijebu-ode gra', 'ijebu ode gra'], lat: 6.8278, lng: 3.9285, label: 'GRA / Awujale Rd, Ijebu-Ode' },
   { keys: ['ondo road', 'ondo-benin', 'ijebu-ode ondo'], lat: 6.8142, lng: 3.9301, label: 'Ondo Road, Ijebu-Ode' },
   { keys: ['tai solarin', 'tasued', 'ijagun'], lat: 6.7875, lng: 3.9041, label: 'Tai Solarin / Ijagun, Ijebu-Ode' },
+  { keys: ['ilese', 'ilese-ijebu', 'ilese ijebu'], lat: 6.7995, lng: 3.9495, label: 'Ilese, Ogun' },
+  { keys: ['ijebu-imushin', 'ijebu imushin', 'imushin'], lat: 6.7945, lng: 3.9875, label: 'Ijebu-Imushin, Ogun' },
+  { keys: ['ijebu-ife', 'ijebu ife'], lat: 6.7745, lng: 4.0278, label: 'Ijebu-Ife, Ogun' },
+  { keys: ['odogbolu'], lat: 6.8358, lng: 3.7675, label: 'Odogbolu, Ogun' },
   { keys: ['ijebu-ode', 'ijebu ode', 'ijebuode'], lat: 6.8194, lng: 3.9173, label: 'Ijebu-Ode, Ogun' },
   { keys: ['ijebu-igbo', 'ijebu igbo'], lat: 6.9722, lng: 3.9994, label: 'Ijebu-Igbo, Ogun' },
   { keys: ['ago-iwoye', 'ago iwoye', 'oou'], lat: 6.9422, lng: 3.9228, label: 'Ago-Iwoye, Ogun' },
