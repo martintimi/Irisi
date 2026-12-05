@@ -49,8 +49,10 @@ export interface LiveDispatchMapProps {
   viewer?: 'rider' | 'shopper' | 'partner';
 }
 
-const LIGHT_TILES = 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
-const DARK_TILES = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+// 100% free, keyless OpenStreetMap street tiles (detailed Nigerian streets & landmarks, zero API key ever required)
+const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const ESRI_FALLBACK_TILES =
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}';
 
 function createPinIcon(kind: 'pickup' | 'dropoff' | 'rider', isDark: boolean) {
   if (kind === 'pickup') {
@@ -225,10 +227,21 @@ export default function LiveDispatchMap({
       attributionControl: false,
     });
 
-    const tiles = L.tileLayer(isDark ? DARK_TILES : LIGHT_TILES, {
+    let switchedToFallback = false;
+    const tiles = L.tileLayer(OSM_TILES, {
       maxZoom: 19,
-      subdomains: 'abcd',
-    }).addTo(map);
+    });
+    tiles.on('tileerror', () => {
+      if (switchedToFallback || !mapRef.current) return;
+      switchedToFallback = true;
+      try {
+        mapRef.current.removeLayer(tiles);
+        tileLayerRef.current = L.tileLayer(ESRI_FALLBACK_TILES, {
+          maxZoom: 18,
+        }).addTo(mapRef.current);
+      } catch {}
+    });
+    tiles.addTo(map);
 
     const group = L.layerGroup().addTo(map);
 
@@ -253,18 +266,7 @@ export default function LiveDispatchMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 4. Switch map tiles smoothly on Light / Dark theme toggle
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    if (tileLayerRef.current) {
-      map.removeLayer(tileLayerRef.current);
-    }
-    tileLayerRef.current = L.tileLayer(isDark ? DARK_TILES : LIGHT_TILES, {
-      maxZoom: 19,
-      subdomains: 'abcd',
-    }).addTo(map);
-  }, [isDark]);
+  // 4. Keep map tiles loaded & let CSS classes handle instant Light / Dark theme switching with zero network reload!
 
   // 5. Draw real road polylines & markers whenever route or GPS updates
   const fitMapBounds = () => {
@@ -384,7 +386,11 @@ export default function LiveDispatchMap({
       className={`rounded-2xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] ${className}`}
     >
       {/* Interactive Leaflet Map Surface (strictly isolated z-0 so modals stay on top) */}
-      <div className={`relative isolate z-0 w-full ${heightClassName}`}>
+      <div
+        className={`relative isolate z-0 w-full ${heightClassName} ${
+          isDark ? 'irisi-map-dark' : 'irisi-map-light'
+        }`}
+      >
         <div ref={containerRef} className="w-full h-full z-0" />
 
         {/* Top-Left Real Distance + ETA Pill */}

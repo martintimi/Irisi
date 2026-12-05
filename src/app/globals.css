@@ -496,3 +496,17 @@ h1, h2, h3, h4, h5, h6 {
 .irisi-ken-burns-alt {
   animation-delay: -6s;
 }
+
+/* ÌRÍSÍ Live Dispatch Map — Editorial Light & Obsidian Dark Tile Styling (Zero API Key OSM Tiles) */
+.irisi-map-light .leaflet-container {
+  background: #f4f4f6;
+}
+.irisi-map-light .leaflet-tile-pane {
+  filter: saturate(0.78) contrast(1.02) brightness(1.02);
+}
+.irisi-map-dark .leaflet-container {
+  background: #0d0d10;
+}
+.irisi-map-dark .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.92) saturate(0.72);
+}
