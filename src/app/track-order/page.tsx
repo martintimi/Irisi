@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { useStore } from '@/lib/store/useStore';
 import {
@@ -16,12 +17,22 @@ import OrderStatusAnimation from '@/components/vendor/OrderStatusAnimation';
 import { supabase } from '@/lib/supabase/client';
 import { computePackageSlaInfo, computeEscrowInspectionWindow, hasAnyFitNotes } from '@/lib/utils/orderSla';
 
+const LiveDispatchMap = dynamic(() => import('@/components/dispatch/LiveDispatchMap'), {
+  ssr: false,
+  loading: () => (
+    <div className="w-full h-[210px] rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] flex items-center justify-center">
+      <Loader2 className="h-5 w-5 animate-spin text-[var(--text-muted)]" />
+    </div>
+  ),
+});
+
 export default function TrackOrderPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const initialOrderNo = searchParams.get('orderNumber') || '';
 
-  const { userOrders, userAuth } = useStore();
+  const { userOrders, userAuth, theme } = useStore();
+  const isDark = theme === 'dark';
 
   const [searchQuery, setSearchQuery] = useState(initialOrderNo);
   const [searchedOrder, setSearchedOrder] = useState<any | null>(null);
@@ -121,7 +132,7 @@ export default function TrackOrderPage() {
   const [reviewComment, setReviewComment] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [ratedVendors, setRatedVendors] = useState<Record<string, boolean>>({});
-  const [vendorDirectory, setVendorDirectory] = useState<Record<string, { id: string; slug: string; brandName: string; logoUrl: string; fallbackImage: string }>>({});
+  const [vendorDirectory, setVendorDirectory] = useState<Record<string, { id: string; slug: string; brandName: string; logoUrl: string; fallbackImage: string; city?: string; state?: string }>>({});
   const [brokenLogos, setBrokenLogos] = useState<Record<string, boolean>>({});
 
   // Fetch live order directly from PostgreSQL backend API
@@ -884,6 +895,35 @@ export default function TrackOrderPage() {
                         )}
                       </div>
                     </div>
+                  )}
+
+                  {/* Live Road Route & Rider GPS Map (shown when dispatched or rider assigned) */}
+                  {(isDispatched || Boolean(pkg.rawPkg?.assignedRiderId) || Boolean(pkg.rawPkg?.riderLocation)) && (
+                    <LiveDispatchMap
+                      pickupAddress={
+                        [pkg.rawPkg?.vendorCity || meta?.city || 'Ijebu-Ode', pkg.rawPkg?.vendorState || meta?.state || 'Ogun']
+                          .filter(Boolean)
+                          .join(', ')
+                      }
+                      pickupCity={pkg.rawPkg?.vendorCity || meta?.city || 'Ijebu-Ode'}
+                      pickupState={pkg.rawPkg?.vendorState || meta?.state || 'Ogun'}
+                      pickupLabel={resolvedBrandName}
+                      dropoffAddress={searchedOrder.deliveryAddress || searchedOrder.delivery_address || searchedOrder.deliveryCity || 'Destination'}
+                      dropoffCity={searchedOrder.deliveryCity || searchedOrder.delivery_city || ''}
+                      dropoffState={searchedOrder.customer_measurements?.deliveryState || ''}
+                      dropoffLabel="Your Delivery Address"
+                      status={
+                        isDelivered
+                          ? 'delivered'
+                          : pkg.rawPkg?.dispatchStatus || (isDispatched ? 'in_transit' : 'accepted')
+                      }
+                      riderGps={pkg.rawPkg?.riderLocation || null}
+                      isDark={isDark}
+                      heightClassName="h-[220px]"
+                      showControls={false}
+                      showDirectionsToggle={false}
+                      viewer="shopper"
+                    />
                   )}
 
                   {/* Items inside this specific vendor package */}

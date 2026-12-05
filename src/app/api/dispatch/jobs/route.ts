@@ -1,9 +1,11 @@
+import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import {
   buildRiderWhatsAppSlipUrl,
   DispatchJobStatus,
   DispatchRider,
+  normalizePhoneDigits,
   riderMatchesRoute,
 } from '@/lib/config/dispatchConfig';
 import {
@@ -204,6 +206,7 @@ export async function GET(request: Request) {
           checkpointNote: pkg.checkpointNote || '',
           preDispatchProofUrl: pkg.preDispatchProofUrl || '',
           deliveryProofUrl: pkg.deliveryProofUrl || '',
+          riderLocation: pkg.riderLocation || null,
           interstatePartner: pkg.interstatePartner || null,
           whatsappSlipUrl: assignedRider
             ? buildRiderWhatsAppSlipUrl({
@@ -308,6 +311,8 @@ export async function PATCH(request: Request) {
       deliveryProofUrl,
       waybillNumber,
       interstatePartner,
+      lat,
+      lng,
     } = body || {};
 
     if (!action || (!orderId && !orderNumber)) {
@@ -371,6 +376,8 @@ export async function PATCH(request: Request) {
     let nextMasterStatus = existingOrder.status;
     let responseMsg = 'Dispatch job updated.';
     let whatsappSlipUrl = '';
+    let partnerWhatsappUrl = '';
+    let handoffUrl = '';
     const notifyTasks: Promise<any>[] = [];
 
     if (action === 'assign_rider') {
@@ -470,6 +477,8 @@ export async function PATCH(request: Request) {
         nextPkg.assignedRiderId = riderRecord.id;
         nextPkg.driverName = riderRecord.fullName;
         nextPkg.driverPhone = riderRecord.phone;
+        nextPkg.primaryRiderName = riderRecord.fullName;
+        nextPkg.primaryRiderPhone = riderRecord.phone;
         nextPkg.riderVehicle = riderRecord.vehicleType;
         nextPkg.courierName = riderRecord.companyName || `ÌRÍSÍ Dispatch · ${riderRecord.fullName}`;
       }
@@ -533,7 +542,44 @@ export async function PATCH(request: Request) {
         nextPkg.checkpointNote = String(checkpointNote).trim();
       }
       responseMsg = 'Live transit checkpoint updated for shopper tracking.';
+    } else if (action === 'update_gps') {
+      const numLat = Number(lat);
+      const numLng = Number(lng);
+      if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
+        return NextResponse.json(
+          { success: false, error: 'Valid GPS coordinates (lat, lng) are required.' },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
+      }
+      nextPkg.riderLocation = {
+        lat: Number(numLat.toFixed(6)),
+        lng: Number(numLng.toFixed(6)),
+        updatedAt: nowIso,
+      };
+      responseMsg = 'Live GPS location synced.';
     } else if (action === 'add_interstate_partner') {
+      const currentDispatchStatus = normalizeDispatchStatus(prevPkg);
+      if (currentDispatchStatus !== 'picked_up' && currentDispatchStatus !== 'in_transit') {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              'You must accept this delivery and pick up the package from the brand first before handing it off to an interstate partner.',
+          },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      if (prevPkg.assignedRiderId && riderId && prevPkg.assignedRiderId !== riderId) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'Only the assigned dispatch rider holding this package can hand it off to an interstate partner.',
+          },
+          { status: 403, headers: NO_STORE_HEADERS }
+        );
+      }
+
       const partnerName = String(interstatePartner?.partnerName || '').trim();
       const partnerPhone = String(interstatePartner?.partnerPhone || '').trim();
       const parkOrCourier = String(interstatePartner?.parkOrCourier || '').trim();
@@ -547,30 +593,97 @@ export async function PATCH(request: Request) {
         );
       }
 
+      const handoffToken = prevPkg.interstatePartner?.handoffToken || crypto.randomBytes(12).toString('hex');
+      const finalWaybill = partnerWaybill || prevPkg.waybillNumber || `IR-INT-${Math.floor(10000 + Math.random() * 90000)}`;
+      const baseUrl = getBaseUrl();
+      handoffUrl = `${baseUrl}/dispatch-portal/handoff/${handoffToken}`;
+
+      const primaryRiderName = riderRecord?.fullName || prevPkg.primaryRiderName || prevPkg.driverName || 'ÌRÍSÍ Dispatch Rider';
+      const primaryRiderPhone = riderRecord?.phone || prevPkg.primaryRiderPhone || prevPkg.driverPhone || '';
+
+      const partnerWaText = [
+        `ÌRÍSÍ INTERSTATE HANDOFF · ${existingOrder.order_number}`,
+        `Handed over by: ${primaryRiderName}${primaryRiderPhone ? ` (${primaryRiderPhone})` : ''}`,
+        `Waybill: ${finalWaybill}${parkOrCourier ? ` · ${parkOrCourier}` : ''}`,
+        ``,
+        `DELIVER TO:`,
+        `${existingOrder.customer_name || 'Shopper'} (${existingOrder.customer_phone || 'See link'})`,
+        `${existingOrder.delivery_address || existingOrder.delivery_city || ''}`,
+        ``,
+        `Open live map, directions & mark delivered (no login needed):`,
+        handoffUrl,
+      ].join('\n');
+
+      partnerWhatsappUrl = `https://wa.me/${normalizePhoneDigits(partnerPhone)}?text=${encodeURIComponent(partnerWaText)}`;
+
+      nextPkg.primaryRiderName = primaryRiderName;
+      nextPkg.primaryRiderPhone = primaryRiderPhone;
       nextPkg.interstatePartner = {
         partnerName,
         partnerPhone,
         parkOrCourier: parkOrCourier || 'Interstate Partner Linehaul',
-        waybillCode: partnerWaybill,
+        waybillCode: finalWaybill,
         vehiclePlate,
         handedOffAt: nowIso,
+        handoffToken,
+        handoffUrl,
+        partnerWhatsappUrl,
+        partnerStatus: 'handed_off',
       };
       nextPkg.dispatchStatus = 'in_transit';
       nextPkg.trackingStage = 3;
       nextPkg.status = 'dispatched';
-      nextPkg.waybillNumber = partnerWaybill || prevPkg.waybillNumber || `IR-INT-${Math.floor(10000 + Math.random() * 90000)}`;
+      nextPkg.waybillNumber = finalWaybill;
       nextPkg.driverName = `${partnerName} (Interstate Partner)`;
       nextPkg.driverPhone = partnerPhone;
-      nextPkg.checkpointNote = `Handed off to interstate partner ${partnerName}${parkOrCourier ? ` (${parkOrCourier})` : ''}. Call ${partnerPhone} for arrival updates.`;
-      responseMsg = `Interstate partner (${partnerName}) attached & synced to shopper live tracking!`;
+      nextPkg.checkpointNote = `Handed off by ${primaryRiderName} to interstate partner ${partnerName}${parkOrCourier ? ` (${parkOrCourier})` : ''}.`;
+      responseMsg = `Handoff confirmed! SMS sent to ${partnerName} with their zero-login delivery link, and shopper tracking updated.`;
 
+      // Persist fast token lookup record in notifications table (zero SQL migration needed)
+      notifyTasks.push(
+        Promise.resolve(
+          adminClient.from('notifications').insert({
+            title: `HANDOFF:${handoffToken}`,
+            message: JSON.stringify({
+              token: handoffToken,
+              orderId: existingOrder.id,
+              orderNumber: existingOrder.order_number,
+              vendorKey: matchedKey,
+              vendorId: prevPkg.vendorId || matchedKey,
+              vendorName,
+              pickupAddress,
+              pickupCity: prevPkg.vendorCity || vBio.city || 'Ijebu-Ode',
+              pickupState: prevPkg.vendorState || vBio.state || 'Ogun',
+              partnerName,
+              partnerPhone,
+              primaryRiderName,
+              primaryRiderPhone,
+              createdAt: nowIso,
+            }),
+            type: 'dispatch_handoff_link',
+            read: false,
+            action_url: `/dispatch-portal/handoff/${handoffToken}`,
+          })
+        ).catch(() => {})
+      );
+
+      // 1. Immediately SMS the Interstate Partner with buyer summary + magic zero-login link!
+      notifyTasks.push(
+        sendTransactionalSms({
+          to: partnerPhone,
+          channel: 'dnd',
+          message: `IRISI HANDOFF: ${primaryRiderName} handed you order ${existingOrder.order_number} for ${existingOrder.customer_name || 'Shopper'} (${existingOrder.delivery_city || 'Dropoff'}). Open map, buyer phone & mark delivered (no login): ${handoffUrl}`,
+        }).catch(() => {})
+      );
+
+      // 2. Also SMS the Shopper so they know who currently holds their parcel
       if (existingOrder.customer_phone) {
         notifyTasks.push(
           sendBuyerOrderDispatchedSms({
             phone: existingOrder.customer_phone,
             customerName: existingOrder.customer_name || 'Shopper',
             orderNumber: existingOrder.order_number,
-            waybillInfo: `Interstate Partner: ${partnerName} (${partnerPhone})`,
+            waybillInfo: `Interstate Partner: ${partnerName} (${partnerPhone}) · ${finalWaybill}`,
           }).catch(() => {})
         );
       }
@@ -704,6 +817,8 @@ export async function PATCH(request: Request) {
         success: true,
         message: responseMsg,
         whatsappSlipUrl,
+        partnerWhatsappUrl,
+        handoffUrl,
         package: nextPkg,
       },
       { headers: NO_STORE_HEADERS }

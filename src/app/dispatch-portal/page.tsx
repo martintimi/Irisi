@@ -7,8 +7,8 @@ import confetti from 'canvas-confetti';
 import {
   Home, Package, Wallet, User, Truck, MapPin, Phone, Navigation,
   CheckCircle2, Radio, LogOut, RefreshCw, Camera, Send, MessageCircle,
-  Bike, Car, ArrowRight, Play, X, AlertCircle, Loader2, Sun, Moon,
-  ChevronRight, Eye, EyeOff, Check, Sparkles, Building2, ShieldCheck
+  ArrowRight, Play, X, AlertCircle, Loader2, Sun, Moon,
+  ChevronRight, Eye, EyeOff, Check, Sparkles, Building2, Lock, Copy, ExternalLink
 } from 'lucide-react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase/client';
@@ -21,10 +21,10 @@ import {
   normalizePhoneDigits,
 } from '@/lib/config/dispatchConfig';
 
-const Dispatch3DScene = dynamic(() => import('@/components/dispatch/Dispatch3DScene'), {
+const LiveDispatchMap = dynamic(() => import('@/components/dispatch/LiveDispatchMap'), {
   ssr: false,
   loading: () => (
-    <div className="w-full h-full min-h-[200px] rounded-3xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] flex items-center justify-center">
+    <div className="w-full h-[250px] rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] flex items-center justify-center">
       <Loader2 className="h-5 w-5 animate-spin text-[var(--text-muted)]" />
     </div>
   ),
@@ -67,6 +67,7 @@ interface DispatchJobItem {
   checkpointNote: string;
   preDispatchProofUrl: string;
   deliveryProofUrl: string;
+  riderLocation?: { lat: number; lng: number; updatedAt?: string } | null;
   interstatePartner?: {
     partnerName: string;
     partnerPhone: string;
@@ -74,6 +75,10 @@ interface DispatchJobItem {
     waybillCode?: string;
     vehiclePlate?: string;
     handedOffAt?: string;
+    handoffToken?: string;
+    handoffUrl?: string;
+    partnerWhatsappUrl?: string;
+    partnerStatus?: string;
   } | null;
   createdAt: string;
   lastUpdated: string;
@@ -323,6 +328,14 @@ export default function DispatchRiderPortalPage() {
   const [partnerPhone, setPartnerPhone] = useState('');
   const [partnerLine, setPartnerLine] = useState('');
   const [partnerWaybill, setPartnerWaybill] = useState('');
+  const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
+
+  // Real Browser Live GPS State (syncs rider location to live map & shopper /track-order!)
+  const [isSharingGps, setIsSharingGps] = useState(false);
+  const [liveRiderGps, setLiveRiderGps] = useState<{ lat: number; lng: number; updatedAt?: string } | null>(null);
+  const gpsWatchRef = useRef<number | null>(null);
+  const lastGpsSyncRef = useRef<number>(0);
+  const activeGpsJobRef = useRef<DispatchJobItem | null>(null);
 
   // Editable Bank & Profile State (inside Earnings & Account tabs)
   const [bankName, setBankName] = useState('');
@@ -419,6 +432,96 @@ export default function DispatchRiderPortalPage() {
   const detailJob = detailJobId ? allJobsMap.get(detailJobId) || null : null;
   const heroJob = activeJobs[0] || poolJobs[0] || completedJobs[0] || null;
 
+  // Keep latest active job available for background live GPS pings
+  useEffect(() => {
+    activeGpsJobRef.current = detailJob && detailJob.assignedRiderId === rider?.id ? detailJob : activeJobs[0] || null;
+  }, [detailJob, activeJobs, rider?.id]);
+
+  // Clean up browser GPS watcher on unmount
+  useEffect(() => {
+    return () => {
+      if (gpsWatchRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(gpsWatchRef.current);
+      }
+    };
+  }, []);
+
+  const handleToggleLiveGps = useCallback(() => {
+    if (isSharingGps) {
+      if (gpsWatchRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(gpsWatchRef.current);
+        gpsWatchRef.current = null;
+      }
+      setIsSharingGps(false);
+      notify('Live GPS sharing stopped.', 'neutral');
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      if (isDemoMode) {
+        setIsSharingGps(true);
+        setLiveRiderGps({ lat: 6.8218, lng: 3.9224, updatedAt: new Date().toISOString() });
+        notify('Demo Live GPS active on map!', 'emerald');
+      } else {
+        notify('Location / GPS is not supported by this browser.', 'rose');
+      }
+      return;
+    }
+
+    setIsSharingGps(true);
+    notify('Live GPS started — road route now tracks your real location.', 'emerald');
+
+    gpsWatchRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        const coords = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          updatedAt: new Date().toISOString(),
+        };
+        setLiveRiderGps(coords);
+
+        const now = Date.now();
+        const targetJob = activeGpsJobRef.current;
+        if (!isDemoMode && rider && targetJob && targetJob.dispatchStatus !== 'delivered' && now - lastGpsSyncRef.current > 15000) {
+          lastGpsSyncRef.current = now;
+          fetch('/api/dispatch/jobs', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              orderId: targetJob.orderId,
+              orderNumber: targetJob.orderNumber,
+              vendorKey: targetJob.vendorKey,
+              riderId: rider.id,
+              action: 'update_gps',
+              lat: coords.lat,
+              lng: coords.lng,
+            }),
+          }).catch(() => {});
+        }
+      },
+      () => {
+        if (isDemoMode) {
+          // Graceful demo fallback if desktop browser denies GPS permission
+          setLiveRiderGps({ lat: 6.8218, lng: 3.9224, updatedAt: new Date().toISOString() });
+          notify('Using simulated Ijebu-Ode GPS position in Demo mode.', 'neutral');
+        } else {
+          setIsSharingGps(false);
+          notify('GPS permission blocked. Enable location access in your phone settings.', 'rose');
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
+    );
+  }, [isSharingGps, isDemoMode, rider, notify]);
+
+  const handleCopyPartnerLink = async (jobId: string, url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLinkId(jobId);
+      notify('Interstate partner link copied!', 'emerald');
+      setTimeout(() => setCopiedLinkId(null), 2200);
+    } catch {}
+  };
+
   // Auth Handlers
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -504,7 +607,7 @@ export default function DispatchRiderPortalPage() {
       activePotentialEarnings: INITIAL_DEMO_ACTIVE.reduce((s, j) => s + j.riderEarning, 0),
     });
     setNavSection('home');
-    notify('Sample Demo loaded — feel free to test every button & spin the 3D map.', 'neutral');
+    notify('Sample Demo loaded — explore the live road map, directions & interstate handoff.', 'neutral');
   };
 
   const handleLogout = () => {
@@ -665,7 +768,19 @@ export default function DispatchRiderPortalPage() {
         setNoteInput('');
         notify('Update sent to shopper.', 'neutral');
       } else if (action === 'add_interstate_partner') {
+        if (job.dispatchStatus !== 'picked_up' && job.dispatchStatus !== 'in_transit') {
+          notify('Pick up the package from the brand first before handing off to an interstate driver.', 'rose');
+          setBusyJobId(null);
+          return;
+        }
         const ip = extra?.interstatePartner;
+        const waybill = ip?.waybillCode || job.waybillNumber || 'IR-INT-44021';
+        const origin = typeof window !== 'undefined' ? window.location.origin : 'https://irisi.ng';
+        const demoUrl = `${origin}/dispatch-portal/handoff/demo-${job.orderId}`;
+        const partnerWa = getWhatsAppUrl(
+          ip?.partnerPhone || '',
+          `ÌRÍSÍ INTERSTATE HANDOFF · ${job.orderNumber}\nFrom: ${rider.fullName} (${rider.phone})\nWaybill: ${waybill}\nDeliver to: ${job.customerName} (${job.customerPhone})\nAddress: ${job.dropoffAddress}\nOpen live map & mark delivered (no login): ${demoUrl}`
+        );
         setActiveJobs((p) =>
           p.map((x) =>
             x.jobId === job.jobId
@@ -673,8 +788,15 @@ export default function DispatchRiderPortalPage() {
                   ...x,
                   dispatchStatus: 'in_transit',
                   trackingStage: 3,
-                  interstatePartner: ip,
-                  waybillNumber: ip?.waybillCode || x.waybillNumber || 'IR-INT-44021',
+                  interstatePartner: {
+                    ...ip,
+                    waybillCode: waybill,
+                    handoffToken: `demo-${job.orderId}`,
+                    handoffUrl: demoUrl,
+                    partnerWhatsappUrl: partnerWa,
+                    partnerStatus: 'handed_off',
+                  },
+                  waybillNumber: waybill,
                   checkpointNote: `Handed to ${ip?.partnerName} (${ip?.parkOrCourier})`,
                   lastUpdated: nowIso,
                 }
@@ -682,7 +804,7 @@ export default function DispatchRiderPortalPage() {
           )
         );
         setShowInterstateForm(false);
-        notify(`Interstate partner ${ip?.partnerName} attached!`, 'emerald');
+        notify(`Handoff confirmed! SMS + WhatsApp slip ready for ${ip?.partnerName}.`, 'emerald');
       } else if (action === 'delivered') {
         const done: DispatchJobItem = {
           ...job,
@@ -1012,28 +1134,41 @@ export default function DispatchRiderPortalPage() {
             </div>
           </div>
 
-          {/* LEFT (DESKTOP) / BELOW (MOBILE): CLEAN 3D STUDIO VISUAL */}
+          {/* LEFT (DESKTOP) / BELOW (MOBILE): REAL LIVE ROUTE MAP PREVIEW */}
           <div className="lg:col-span-6 lg:order-1 space-y-5">
-            <div className="h-[240px] sm:h-[340px] lg:h-[400px] w-full">
-              <Dispatch3DScene mode="route" status="in_transit" originLabel="Brand Studio" destinationLabel="Shopper Doorstep" zoneTier="3D Live View" isDark={isDark} className="h-full w-full" />
-            </div>
+            <LiveDispatchMap
+              pickupAddress="14 Folagbade Street, Ijebu-Ode, Ogun State"
+              pickupCity="Ijebu-Ode"
+              pickupState="Ogun"
+              pickupLabel="Brand Studio · Ijebu-Ode"
+              dropoffAddress="19 Admiralty Way, Lekki Phase 1, Lagos State"
+              dropoffCity="Lekki"
+              dropoffState="Lagos"
+              dropoffLabel="Shopper Doorstep · Lagos"
+              status="in_transit"
+              isDark={isDark}
+              heightClassName="h-[240px] sm:h-[310px] lg:h-[340px]"
+              showControls
+              showDirectionsToggle
+              viewer="rider"
+            />
 
             <div className="space-y-2.5 px-1">
               <h2 className="font-editorial text-2xl font-normal text-[var(--text-primary)]">
-                Deliver luxury fashion across your city &amp; beyond.
+                Live road directions for every pickup &amp; drop-off.
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs text-[var(--text-secondary)]">
                 <div className="p-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-                  <strong className="text-[var(--text-primary)] block font-medium">Instant Alerts</strong>
-                  SMS &amp; Email when orders drop
+                  <strong className="text-[var(--text-primary)] block font-medium">Real Road Map</strong>
+                  Live route lines, km &amp; driving ETA
                 </div>
                 <div className="p-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-                  <strong className="text-[var(--text-primary)] block font-medium">Clear Addresses</strong>
-                  1-tap Call, WhatsApp &amp; Maps
+                  <strong className="text-[var(--text-primary)] block font-medium">1-Tap Navigation</strong>
+                  Call, WhatsApp &amp; Google Maps
                 </div>
                 <div className="p-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-                  <strong className="text-[var(--text-primary)] block font-medium">Fast Payouts</strong>
-                  Track every naira in your wallet
+                  <strong className="text-[var(--text-primary)] block font-medium">Interstate Slips</strong>
+                  Send no-login handoff links via SMS
                 </div>
               </div>
             </div>
@@ -1166,18 +1301,31 @@ export default function DispatchRiderPortalPage() {
           </div>
 
           {job.interstatePartner && (
-            <div className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] text-[11px] text-[var(--text-secondary)] flex items-center justify-between gap-2">
+            <div className="px-3 py-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] flex items-center justify-between gap-2 flex-wrap">
               <span className="truncate">
-                Interstate Partner: <strong className="text-[var(--text-primary)]">{job.interstatePartner.partnerName}</strong>
+                Handed to: <strong className="text-[var(--text-primary)]">{job.interstatePartner.partnerName}</strong>
+                {job.interstatePartner.partnerStatus === 'out_for_delivery' ? ' · Out for Delivery' : ''}
               </span>
-              <a href={`tel:${job.interstatePartner.partnerPhone}`} className="text-[var(--gold-accent)] underline shrink-0">
-                Call
-              </a>
+              <div className="flex items-center gap-2 shrink-0">
+                {job.interstatePartner.partnerWhatsappUrl && (
+                  <a
+                    href={job.interstatePartner.partnerWhatsappUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-emerald-600 dark:text-emerald-400 font-medium underline"
+                  >
+                    WhatsApp Slip
+                  </a>
+                )}
+                <a href={`tel:${job.interstatePartner.partnerPhone}`} className="text-[var(--gold-accent)] underline">
+                  Call
+                </a>
+              </div>
             </div>
           )}
         </div>
 
-        {/* Clean Single Action Bar + Open 3D Details */}
+        {/* Clean Single Action Bar + Open Live Map & Details */}
         <div className="px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-primary)]/50 flex items-center gap-2">
           {primaryAction && (
             <button
@@ -1199,7 +1347,7 @@ export default function DispatchRiderPortalPage() {
             }}
             className="h-10 px-4 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--text-primary)] text-xs text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer shrink-0"
           >
-            <span>3D &amp; Details</span>
+            <span>Map &amp; Details</span>
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -1427,18 +1575,26 @@ export default function DispatchRiderPortalPage() {
                 )}
               </div>
 
-              {/* Clean Interactive 3D Hero Route Card */}
-              <div className="h-[220px] sm:h-[280px] w-full">
-                <Dispatch3DScene
-                  mode="route"
-                  isDark={isDark}
-                  status={heroJob?.dispatchStatus || 'unassigned'}
-                  originLabel={heroJob ? `${heroJob.vendorName} (${heroJob.pickupCity})` : `${rider.baseCity} Hub`}
-                  destinationLabel={heroJob ? `${heroJob.dropoffCity}, ${heroJob.dropoffState}` : 'Waiting for order'}
-                  zoneTier={heroJob?.zoneTier || 'Ready'}
-                  className="h-full w-full"
-                />
-              </div>
+              {/* REAL LIVE INTERACTIVE ROAD MAP FOR CURRENT DELIVERY */}
+              <LiveDispatchMap
+                pickupAddress={heroJob ? heroJob.pickupAddress : `${rider.baseCity}, ${rider.baseState}`}
+                pickupCity={heroJob ? heroJob.pickupCity : rider.baseCity}
+                pickupState={heroJob ? heroJob.pickupState : rider.baseState}
+                pickupLabel={heroJob ? `${heroJob.vendorName} (${heroJob.pickupCity})` : `${rider.baseCity} Hub`}
+                dropoffAddress={heroJob ? heroJob.dropoffAddress : `${rider.baseCity}, ${rider.baseState}`}
+                dropoffCity={heroJob ? heroJob.dropoffCity : rider.baseCity}
+                dropoffState={heroJob ? heroJob.dropoffState : rider.baseState}
+                dropoffLabel={heroJob ? `${heroJob.customerName} (${heroJob.dropoffCity})` : 'Awaiting Order'}
+                status={heroJob?.dispatchStatus || 'unassigned'}
+                riderGps={liveRiderGps || heroJob?.riderLocation || null}
+                isDark={isDark}
+                heightClassName="h-[240px] sm:h-[290px]"
+                showControls={Boolean(heroJob)}
+                showDirectionsToggle={Boolean(heroJob)}
+                isSharingGps={isSharingGps}
+                onToggleGps={heroJob && heroJob.dispatchStatus !== 'delivered' ? handleToggleLiveGps : undefined}
+                viewer="rider"
+              />
 
               {/* 3 Simple Numbers */}
               <div className="grid grid-cols-3 gap-3">
@@ -1824,18 +1980,30 @@ export default function DispatchRiderPortalPage() {
               </div>
 
               <div className="p-5 space-y-5">
-                {/* Interactive 3D Scooter Route Diorama */}
-                <div className="h-[220px] w-full">
-                  <Dispatch3DScene
-                    mode="route"
-                    isDark={isDark}
-                    status={detailJob.dispatchStatus}
-                    originLabel={`${detailJob.vendorName} (${detailJob.pickupCity})`}
-                    destinationLabel={`${detailJob.dropoffCity}, ${detailJob.dropoffState}`}
-                    zoneTier={detailJob.zoneTier}
-                    className="h-full w-full"
-                  />
-                </div>
+                {/* REAL LIVE ROAD MAP WITH TURN-BY-TURN DIRECTIONS & LIVE GPS */}
+                <LiveDispatchMap
+                  pickupAddress={detailJob.pickupAddress}
+                  pickupCity={detailJob.pickupCity}
+                  pickupState={detailJob.pickupState}
+                  pickupLabel={`${detailJob.vendorName} (${detailJob.pickupCity})`}
+                  dropoffAddress={detailJob.dropoffAddress}
+                  dropoffCity={detailJob.dropoffCity}
+                  dropoffState={detailJob.dropoffState}
+                  dropoffLabel={`${detailJob.customerName} (${detailJob.dropoffCity})`}
+                  status={detailJob.dispatchStatus}
+                  riderGps={liveRiderGps || detailJob.riderLocation || null}
+                  isDark={isDark}
+                  heightClassName="h-[240px]"
+                  showControls
+                  showDirectionsToggle
+                  isSharingGps={isSharingGps}
+                  onToggleGps={
+                    detailJob.dispatchStatus !== 'delivered' && detailJob.assignedRiderId === rider.id
+                      ? handleToggleLiveGps
+                      : undefined
+                  }
+                  viewer="rider"
+                />
 
                 {/* Quick Live Status Message to Shopper */}
                 {detailJob.dispatchStatus !== 'delivered' && detailJob.assignedRiderId === rider.id && (
@@ -1876,69 +2044,159 @@ export default function DispatchRiderPortalPage() {
                   </div>
                 )}
 
-                {/* Proof of Delivery Photo & Interstate Partner Handoff Buttons */}
-                {detailJob.dispatchStatus !== 'delivered' && (
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => podFileRef.current?.click()}
-                      className="h-11 px-3 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      {isUploadingPod ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
-                      <span>{podPhotoUrl ? 'Photo Added ✓' : 'Delivery Photo'}</span>
-                    </button>
+                {/* Active Interstate Handoff Card (Shows Partner Slip, WhatsApp & Copy Link!) */}
+                {detailJob.interstatePartner && (
+                  <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="text-[10px] font-mono-luxury uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block">
+                          Interstate Handoff Active · SMS Sent
+                        </span>
+                        <p className="text-xs font-medium text-[var(--text-primary)] mt-0.5">
+                          {detailJob.interstatePartner.partnerName} · {detailJob.interstatePartner.partnerPhone}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-secondary)]">
+                          {detailJob.interstatePartner.parkOrCourier}
+                          {detailJob.interstatePartner.waybillCode ? ` · Waybill ${detailJob.interstatePartner.waybillCode}` : ''}
+                        </p>
+                      </div>
+                      <a
+                        href={`tel:${detailJob.interstatePartner.partnerPhone}`}
+                        className="h-8 px-3 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Phone className="h-3 w-3" />
+                        <span>Call</span>
+                      </a>
+                    </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowInterstateForm((s) => !s);
-                        setPartnerName(detailJob.interstatePartner?.partnerName || '');
-                        setPartnerPhone(detailJob.interstatePartner?.partnerPhone || '');
-                        setPartnerLine(detailJob.interstatePartner?.parkOrCourier || '');
-                        setPartnerWaybill(detailJob.interstatePartner?.waybillCode || detailJob.waybillNumber || '');
-                      }}
-                      className="h-11 px-3 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <Truck className="h-4 w-4" />
-                      <span>Interstate Partner</span>
-                    </button>
+                    <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                      We texted {detailJob.interstatePartner.partnerName} a zero-login delivery slip with the buyer&apos;s address, live map &amp; <strong>Mark Delivered</strong> button. Tap below to also forward it on WhatsApp:
+                    </p>
+
+                    <div className="flex flex-wrap gap-2">
+                      {detailJob.interstatePartner.partnerWhatsappUrl && (
+                        <a
+                          href={detailJob.interstatePartner.partnerWhatsappUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex-1 h-9 px-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium inline-flex items-center justify-center gap-1.5"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                          <span>Send on WhatsApp</span>
+                        </a>
+                      )}
+                      {detailJob.interstatePartner.handoffUrl && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopyPartnerLink(detailJob.jobId, detailJob.interstatePartner!.handoffUrl!)}
+                          className="h-9 px-3 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          {copiedLinkId === detailJob.jobId ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                          <span>{copiedLinkId === detailJob.jobId ? 'Copied' : 'Copy Link'}</span>
+                        </button>
+                      )}
+                      {detailJob.interstatePartner.handoffUrl && !isDemoMode && (
+                        <a
+                          href={detailJob.interstatePartner.handoffUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="h-9 px-3 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] inline-flex items-center gap-1"
+                          title="Open partner slip"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          <span>View Slip</span>
+                        </a>
+                      )}
+                    </div>
                   </div>
                 )}
 
-                {/* Expandable Interstate Partner Form */}
-                {showInterstateForm && (
+                {/* Proof of Delivery Photo & STRICTLY-GATED Interstate Partner Handoff */}
+                {detailJob.dispatchStatus !== 'delivered' && (() => {
+                  const canHandoffInterstate =
+                    detailJob.assignedRiderId === rider.id &&
+                    (detailJob.dispatchStatus === 'picked_up' || detailJob.dispatchStatus === 'in_transit');
+
+                  return (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          disabled={!canHandoffInterstate}
+                          onClick={() => podFileRef.current?.click()}
+                          className="h-11 px-3 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        >
+                          {isUploadingPod ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
+                          <span>{podPhotoUrl ? 'Photo Added ✓' : 'Delivery Photo'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={!canHandoffInterstate}
+                          onClick={() => {
+                            setShowInterstateForm((s) => !s);
+                            setPartnerName(detailJob.interstatePartner?.partnerName || '');
+                            setPartnerPhone(detailJob.interstatePartner?.partnerPhone || '');
+                            setPartnerLine(detailJob.interstatePartner?.parkOrCourier || '');
+                            setPartnerWaybill(detailJob.interstatePartner?.waybillCode || detailJob.waybillNumber || '');
+                          }}
+                          className="h-11 px-3 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        >
+                          {canHandoffInterstate ? <Truck className="h-4 w-4" /> : <Lock className="h-3.5 w-3.5" />}
+                          <span>{detailJob.interstatePartner ? 'Update Partner' : 'Interstate Handoff'}</span>
+                        </button>
+                      </div>
+
+                      {!canHandoffInterstate && (
+                        <p className="text-[11px] text-[var(--text-muted)] text-center">
+                          Step 1: Accept delivery → Step 2: Pick up parcel from brand to unlock Delivery Photo &amp; Interstate Handoff.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Expandable Interstate Partner Form (ONLY reachable once picked up!) */}
+                {showInterstateForm &&
+                  detailJob.assignedRiderId === rider.id &&
+                  (detailJob.dispatchStatus === 'picked_up' || detailJob.dispatchStatus === 'in_transit') && (
                   <div className="p-4 rounded-2xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] space-y-2.5">
-                    <span className="text-xs font-medium text-[var(--text-primary)] block">
-                      Attach Interstate Driver / Contact
-                    </span>
+                    <div>
+                      <span className="text-xs font-medium text-[var(--text-primary)] block">
+                        Hand Off to Interstate Driver / Destination Partner
+                      </span>
+                      <p className="text-[11px] text-[var(--text-muted)] font-light mt-0.5">
+                        We&apos;ll automatically SMS them a zero-login delivery slip (live map, buyer phone &amp; Mark Delivered button) and give you a 1-tap WhatsApp slip.
+                      </p>
+                    </div>
                     <input
                       type="text"
                       value={partnerName}
                       onChange={(e) => setPartnerName(e.target.value)}
-                      placeholder="Partner Name *"
-                      className="w-full h-10 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
+                      placeholder="Partner / Driver Full Name *"
+                      className="w-full h-10 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
                     />
                     <input
                       type="tel"
                       value={partnerPhone}
                       onChange={(e) => setPartnerPhone(e.target.value)}
-                      placeholder="Partner Phone *"
-                      className="w-full h-10 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
+                      placeholder="Partner WhatsApp / Phone Number *"
+                      className="w-full h-10 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
                     />
                     <div className="grid grid-cols-2 gap-2">
                       <input
                         type="text"
                         value={partnerLine}
                         onChange={(e) => setPartnerLine(e.target.value)}
-                        placeholder="Bus / Courier Line"
-                        className="h-10 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
+                        placeholder="Bus / Park / Partner Co."
+                        className="h-10 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
                       />
                       <input
                         type="text"
                         value={partnerWaybill}
                         onChange={(e) => setPartnerWaybill(e.target.value)}
-                        placeholder="Waybill Code"
-                        className="h-10 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
+                        placeholder="Waybill Code (optional)"
+                        className="h-10 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
                       />
                     </div>
                     <button
@@ -1956,7 +2214,7 @@ export default function DispatchRiderPortalPage() {
                       }
                       className="w-full h-10 rounded-full bg-[var(--text-primary)] text-[var(--bg-primary)] text-xs font-medium cursor-pointer disabled:opacity-40"
                     >
-                      Save &amp; Notify Shopper
+                      Confirm Handoff &amp; Text Partner Link
                     </button>
                   </div>
                 )}
